@@ -224,20 +224,14 @@ function planRows(listed: ListedRow[], items: Item[], imported: Map<string, stri
 
   const matched = new Set(matches.values());
   const taken = new Set([...matched].map(identityOf));
-  const others = items.filter((item) => !matched.has(item)).map((item) => ({ item, words: wordsOf(item) }));
+  const others = items.filter((item) => !matched.has(item)).map((item) => ({ item, name: plain(item.name), words: wordsOf(item) }));
   return rows.map(({ listed, identity, key }) => {
     const item = matches.get(key);
     if (item) return { listed, key, group: "matching", item, differences: differencesOf(listed, item) };
-    const words = wordsOf(listed);
+    const [name, words] = [plain(listed.name), wordsOf(listed)];
     const ids = knownOf(identity);
     const candidates = others
-      .filter(
-        (other) =>
-          ids.includes(other.item.id) ||
-          plain(other.item.name) === plain(listed.name) ||
-          other.words.isSubsetOf(words) ||
-          words.isSubsetOf(other.words),
-      )
+      .filter((other) => ids.includes(other.item.id) || other.name === name || other.words.isSubsetOf(words) || words.isSubsetOf(other.words))
       .map(({ item }) => item);
     const reason = isRepeated(identity)
       ? "The list has more than one row like this."
