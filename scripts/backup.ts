@@ -122,7 +122,8 @@ function readKey(path: string, kind: "save" | "unlock") {
   const text = readFileSync(path, "utf8");
   try {
     const key = kind === "save" ? createPublicKey(text) : createPrivateKey(text);
-    if (key.asymmetricKeyType === "x25519") return key;
+    // Node also makes a public key from a private one, so an unlock key would pass for a save key.
+    if (key.asymmetricKeyType === "x25519" && (kind === "unlock" || !text.includes("PRIVATE KEY"))) return key;
   } catch {
     // The error says no more than the refusal below.
   }

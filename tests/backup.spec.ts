@@ -520,6 +520,12 @@ test("a backup is saved whole or not at all, and never over another file", async
     expect(nowhere.status).toBe(1);
     expect(nowhere.output).toContain("There is no Zaino database here");
   }
+  // Whoever mixes up the two keys would otherwise keep the wrong one away from this computer.
+  const mixedUp = runScript("backup:save", copy.path, files.unlockKey, second);
+  expect(mixedUp.status).toBe(1);
+  expect(mixedUp.output).toContain("unlock.key is not a save key");
+  expect(existsSync(second)).toBe(false);
+
   using older = copyOf(empty);
   alter({ state: older.path }, "d1/miniflare-D1DatabaseObject", "DELETE FROM d1_migrations WHERE name LIKE '0012%'");
   const misfit = runScript("backup:restore", older.path, files.unlockKey, files.backup);
