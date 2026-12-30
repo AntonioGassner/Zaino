@@ -196,7 +196,9 @@ test("a file that is not a usable JPEG image changes no photo and adds no item",
     altered(0x1ee, "fffe"), // no quantization tables
     altered(0x27d, "0000"), // no height
     altered(0x290, "ff"), // impossible Huffman codes
-    altered(0x2ea, "33"), // pixels that use a missing Huffman table
+    altered(0x2ec, "33"), // pixels that use a missing Huffman table
+    altered(0x283, "44"), // more pixels at once than the format allows
+    altered(0x2ed, "01"), // one colour twice and another never
     "not a file",
   ];
 
