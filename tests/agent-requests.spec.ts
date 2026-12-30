@@ -1,11 +1,12 @@
 import type { APIRequestContext } from "@playwright/test";
 import type { App } from "./support/app.ts";
-import { clientOf, idOf, recordCalls, refusal, use } from "./support/agent.ts";
+import { clientOf, idOf, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addKitDirectly,
   addNoteDirectly,
   addSpace,
+  bluePhoto,
   expect,
   fact,
   giveAccess,
@@ -252,7 +253,9 @@ test("Dia's agent maintains the club's gear, kits and notes, while other clubs a
   const people = [await personalCode(bo), await personalCode(cy)];
   const before = [await recordsOf(bo, [others, `${others}/access`, drill]), await recordsOf(cy, ["/", lamp])];
 
-  const { version } = await use(agent, "set_photo", { item, version: "", jpeg: redPhoto.buffer.toString("base64") });
+  const { version } = await use(agent, "set_photo", { item, version: "", jpeg: bluePhoto.buffer.toString("base64") });
+  expect(await readPhoto(agent, item)).toEqual(bluePhoto.buffer);
+  expect(await use(agent, "confirm_sighting", { item, version })).toMatchObject({ lastChecked: expect.any(String), version });
   await use(agent, "update_item", { item, version, weightGrams: 100, condition: "good" });
   const added = await use(agent, "add_item", { space, name: "Example helmet", count: 2 });
   expect(added).toMatchObject({ owner: "Example Club", holder: null });
