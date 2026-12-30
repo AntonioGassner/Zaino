@@ -1,0 +1,174 @@
+name: Factory feature completion
+on:
+  schedule:
+    - cron: "23 * * * *"
+
+permissions:
+  issues: write
+  pull-requests: read
+  contents: read
+
+concurrency: factory-feature-completion
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify direct deliveries on GitHub
+        env:
+          TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const slug = process.env.GITHUB_REPOSITORY;
+          const enabledSince = Date.parse("2026-12-30T12:11:50.720Z");
+          const [owner, name] = slug.split("/");
+
+          async function request(query, variables) {
+            const response = await fetch(process.env.GITHUB_GRAPHQL_URL, {
+              method: "POST",
+              redirect: "error",
+              headers: { Authorization: "Bearer " + process.env.TOKEN, "Content-Type": "application/json" },
+              body: JSON.stringify({ query, variables }),
+            });
+            if (!response.ok) throw Error("GitHub HTTP " + response.status);
+            const result = await response.json();
+            if (result.errors || !result.data) throw Error("Incomplete GitHub response");
+            return result.data;
+          }
+
+          async function pages(query, variables, connection) {
+            const nodes = [];
+            let cursor = null;
+            do {
+              const data = await request(query, { owner, name, ...variables, cursor });
+              const page = connection(data.repository);
+              nodes.push(...page.nodes);
+              if (!page.pageInfo.hasNextPage) return nodes;
+              cursor = page.pageInfo.endCursor;
+            } while (cursor);
+            throw Error("Missing GitHub cursor");
+          }
+
+          const candidates = await pages(`
+            query Candidates($owner:String!, $name:String!, $cursor:String) {
+              repository(owner:$owner, name:$name) {
+                issues(states:[OPEN], first:100, after:$cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { id number subIssuesSummary { total completed } }
+                }
+              }
+            }`, {}, repo => repo.issues);
+
+          const feature = `
+            query Feature($owner:String!, $name:String!, $number:Int!, $cursor:String) {
+              repository(owner:$owner, name:$name) {
+                nameWithOwner defaultBranchRef { name }
+                issue(number:$number) {
+                  id state subIssuesSummary { total completed }
+                  timelineItems(last:1, itemTypes:[REOPENED_EVENT, SUB_ISSUE_ADDED_EVENT, SUB_ISSUE_REMOVED_EVENT]) {
+                    nodes {
+                      ... on ReopenedEvent { createdAt }
+                      ... on SubIssueAddedEvent { createdAt }
+                      ... on SubIssueRemovedEvent { createdAt }
+                    }
+                  }
+                  labels(first:100) { totalCount nodes { name } }
+                  blockedBy(first:100) { totalCount nodes { state } }
+                  subIssues(first:25, after:$cursor) {
+                    totalCount pageInfo { hasNextPage endCursor }
+                    nodes {
+                      id number state stateReason repository { nameWithOwner } parent { id }
+                      labels(first:100) { totalCount nodes { name } }
+                      blockedBy(first:100) { totalCount nodes { state } }
+                      timelineItems(last:1, itemTypes:[CLOSED_EVENT]) {
+                        nodes { ... on ClosedEvent { closer { ... on PullRequest { id } } } }
+                      }
+                      closedByPullRequestsReferences(first:100, includeClosedPrs:true) {
+                        totalCount nodes {
+                          id body mergedAt state baseRefName isCrossRepository repository { nameWithOwner }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }`;
+
+          function complete(list) {
+            return list && list.nodes.length === list.totalCount;
+          }
+
+          function clear(issue) {
+            const pending = ["agent-question", "agent-parked", "ready-for-human", "ready-for-agent"];
+            return complete(issue.labels) && complete(issue.blockedBy)
+              && issue.labels.nodes.every(label => !pending.includes(label.name.toLowerCase()))
+              && issue.blockedBy.nodes.every(blocker => blocker.state === "CLOSED");
+          }
+
+          function delivers(pr, number, branch) {
+            if (pr.repository.nameWithOwner !== slug || pr.isCrossRepository !== false ||
+                pr.state !== "MERGED" || !Date.parse(pr.mergedAt) || pr.baseRefName !== branch) return false;
+            for (const line of pr.body.trimEnd().split(/\r?\n/).reverse()) {
+              if (!/^Closes #[1-9]\d*$/.test(line)) break;
+              if (line === "Closes #" + number) return true;
+            }
+            return false;
+          }
+
+          async function proven({ id, number, subIssuesSummary: { total } }) {
+            let branch;
+            let since = enabledSince;
+            const children = await pages(feature, { number }, repo => {
+              const mother = repo.issue;
+              if (repo.nameWithOwner !== slug || mother.id !== id || mother.state !== "OPEN" ||
+                  !clear(mother) || mother.subIssues.totalCount !== total ||
+                  mother.subIssuesSummary.completed !== total || mother.subIssuesSummary.total !== total) {
+                throw Error("Feature changed or blocked");
+              }
+              branch = repo.defaultBranchRef.name;
+              const [event] = mother.timelineItems.nodes;
+              if (event) since = Math.max(since, Date.parse(event.createdAt));
+              return mother.subIssues;
+            });
+            if (!total || children.length !== total || new Set(children.map(c => c.id)).size !== total) return false;
+            let latest = 0;
+            for (const child of children) {
+              const refs = child.closedByPullRequestsReferences;
+              const closer = child.timelineItems.nodes[0]?.closer?.id;
+              const delivery = closer && refs?.nodes.find(pr => pr.id === closer);
+              if (child.repository.nameWithOwner !== slug || child.parent?.id !== id ||
+                  child.state !== "CLOSED" || child.stateReason !== "COMPLETED" || !clear(child) ||
+                  !delivery || !complete(refs) || !refs.nodes.every(pr => delivers(pr, child.number, branch))) {
+                console.warn("::warning::Cannot prove delivery of child #" + child.number + " of mother #" + number);
+                return false;
+              }
+              latest = Math.max(latest, Date.parse(delivery.mergedAt));
+            }
+            return latest > since;
+          }
+
+          for (const mother of candidates) {
+            const { total, completed } = mother.subIssuesSummary;
+            if (!total) continue;
+            const warning = "::warning::Mother #" + mother.number + " left open. Check direct deliveries and blockers.";
+            try {
+              // Re-read the whole feature before writing, including earlier pages.
+              if (completed !== total || !await proven(mother) || !await proven(mother)) {
+                console.warn(warning);
+                continue;
+              }
+              const result = await request(`
+                mutation Complete($id:ID!) {
+                  closeIssue(input:{issueId:$id, stateReason:COMPLETED}) { issue { id state } }
+                }`, { id: mother.id });
+              const closed = result.closeIssue.issue;
+              if (closed.id !== mother.id || closed.state !== "CLOSED") throw Error("Closure not confirmed");
+              console.log("Closed mother #" + mother.number);
+            } catch {
+              console.error("::error::Cannot verify or confirm completion of mother #" + mother.number);
+              process.exitCode = 1;
+            }
+          }
+          NODE
