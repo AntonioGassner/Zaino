@@ -1,7 +1,7 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import type { Agent } from "./agents";
-import { latestDay, type DepositableGear, type DepositPermission, type StoredGear } from "./deposits";
+import { latestDay, noPermission, type DepositableGear, type DepositPermission, type StoredGear } from "./deposits";
 import {
   availability,
   conditions,
@@ -328,7 +328,7 @@ export function StoredGearPage({ person, gear, problem }: { person: Person; gear
           <button>I have taken it</button>
         </form>
       )}
-      {gear.isInStash > 0 && !gear.canTake && <p>Zaino has no permission for you to take these supplies of {gear.owner}.</p>}
+      {gear.isInStash > 0 && !gear.canTake && <p>{noPermission(gear)}</p>}
       {gear.isInStash > 0 && (
         <>
           <form method="post" action={`/deposits/${id}/sighting`}>

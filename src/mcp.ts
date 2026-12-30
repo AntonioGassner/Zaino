@@ -22,6 +22,7 @@ import type { Env } from "./env";
 import { describeFailure } from "./failures";
 import {
   addItem,
+  amountBases,
   availability,
   changeState,
   conditions,
@@ -94,7 +95,7 @@ const suppliesLeft = z
   .strictObject({
     fill: z.enum(fills).describe("partial when some of it is used up"),
     amountGrams: z.int().min(1).max(heaviestGrams).nullable().describe("What is left in one piece. null when it is unknown, never 0."),
-    amountBasis: z.enum(["measured", "estimated"]).nullable().describe("estimated for any guess. null while the amount is unknown."),
+    amountBasis: z.enum(amountBases).nullable().describe("estimated for any guess. null while the amount is unknown."),
   })
   .refine(({ amountGrams, amountBasis }) => (amountGrams === null) === (amountBasis === null), {
     error: "Say whether the amount is measured or estimated, and only if there is one.",

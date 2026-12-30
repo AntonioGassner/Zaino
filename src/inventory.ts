@@ -7,6 +7,7 @@ export const conditions = ["good", "worn", "broken", "spoiled"] as const;
 export type Condition = (typeof conditions)[number];
 
 export const fills = ["full", "partial"] as const;
+export const amountBases = ["measured", "estimated"] as const;
 
 /** What is left of something that gets used up. All of these are null for other gear. */
 export interface Supply {
@@ -14,7 +15,7 @@ export interface Supply {
   /** What is left in one piece. null when nobody has recorded it. */
   amountGrams: number | null;
   /** Whether that is an estimate. null while there is no amount. */
-  amountBasis: "measured" | "estimated" | null;
+  amountBasis: (typeof amountBases)[number] | null;
 }
 
 /** For gear that is not a supply. */

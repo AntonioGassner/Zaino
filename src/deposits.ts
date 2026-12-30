@@ -100,9 +100,11 @@ export async function findStored(db: D1Database, person: Person, id: string) {
 /** What to tell someone who can see stored gear but may not do this with it. */
 export const notInStash = "You can see this gear, but only someone with a role in its stash can do this. Nothing was changed.";
 
-/** What to tell someone who can see stored gear but may not take it. */
-export const cannotTake = ({ isInStash, owner }: StoredGear) =>
-  isInStash ? `Zaino has no permission for you to take these supplies of ${owner}. Nothing was changed.` : notInStash;
+/** What to tell someone with a role in the stash who may not take these supplies. */
+export const noPermission = ({ owner }: StoredGear) => `Zaino has no permission for you to take these supplies of ${owner}.`;
+
+/** What to tell someone who tried to take stored gear that they can see but may not take. */
+export const cannotTake = (gear: StoredGear) => (gear.isInStash ? `${noPermission(gear)} Nothing was changed.` : notInStash);
 
 /** What to tell someone who records an amount of other gear, or no amount. Only the inventory decides what is a supply. */
 export const onlySupplies = "Only supplies have an amount left, which is full or partly used. Nothing was changed.";
