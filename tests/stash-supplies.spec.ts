@@ -53,7 +53,7 @@ test("Cy takes the suggested canister from Ada's oldest full batch, and the rest
   await expect(page.getByRole("listitem")).toHaveCount(4);
   await expect(page.getByRole("listitem").last()).toContainText("Example tea");
   expect(await (await cy.get(newer)).text()).toContain("<dt>Count</dt><dd>1</dd>");
-  expect(await (await ada.get(canisters)).text()).toMatch(/Owner<\/dt><dd>Ada<.*holder<\/dt><dd>Ada until stored: 2, Cy: 1|Owner<\/dt><dd>Ada<.*Cy: 1/s);
+  expect(await (await ada.get(canisters)).text()).toMatch(/Owner<\/dt><dd>Ada<.*Last recorded holder<\/dt><dd>Cy: 1, Unknown: 2</s);
   expect(await recordsOf(bo, [bos])).toEqual(before);
 });
 

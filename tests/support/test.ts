@@ -265,8 +265,8 @@ export async function permitTaking(app: App, deposit: string, taker: APIRequestC
 }
 
 /**
- * A stash of Dia's to which Cy contributes, with the paths of its deposits. Ada left two full canisters in March and one in
- * June. Bo left a partly used one with an estimate and spoiled tea before that.
+ * A stash of Dia's to which Cy contributes, with the paths of its deposits and of the items with Ada's and Bo's canisters. Ada
+ * left two full canisters in March and one in June. Bo left a partly used one with an estimate and spoiled tea before that.
  */
 export async function stockStash(app: App, { ada, bo, cy, dia }: Record<Lowercase<Person>, APIRequestContext>) {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
@@ -280,9 +280,10 @@ export async function stockStash(app: App, { ada, bo, cy, dia }: Record<Lowercas
   const older = await leave(ada, canisters, "Example canister", "2", "2026-03-05");
   const newer = await leave(ada, canisters, "Example canister", "1", "2026-06-10");
   const partial = { ...full, count: "1", fill: "partial", amount: "100", estimated: "on" };
-  const bos = await leave(bo, await addItemDirectly(bo, partial), "Example canister", "1", "2026-02-01");
+  const bosItem = await addItemDirectly(bo, partial);
+  const bos = await leave(bo, bosItem, "Example canister", "1", "2026-02-01");
   const tea = await leave(bo, await addItemDirectly(bo, { name: "Example tea", condition: "spoiled", fill: "full" }), "Example tea", "1", "2026-01-15");
-  return { stash, canisters, older, newer, bos, tea };
+  return { stash, canisters, older, newer, bosItem, bos, tea };
 }
 
 /** Takes pieces of a deposit with direct requests, and returns the path of the loan if the taker does not own them. */

@@ -60,7 +60,7 @@ test("Cy's agent takes the suggested canister, and is refused what Cy has no per
 });
 
 test("Ada's agent takes back her own canister, and gets neither Bo's batch nor the stash's totals and suggestions", async ({ app, ada, bo, cy, dia }) => {
-  const { stash, older, bos } = await stockStash(app, { ada, bo, cy, dia });
+  const { stash, older, bosItem, bos } = await stockStash(app, { ada, bo, cy, dia });
   const adas = await clientOf(app, ada);
   const before = [await recordsOf(bo, [bos]), await recordsOf(dia, [stash])];
   const { version } = await use(await clientOf(app, bo), "read_stored", { deposit: idOf(bos) });
@@ -80,7 +80,7 @@ test("Ada's agent takes back her own canister, and gets neither Bo's batch nor t
   expect([await recordsOf(bo, [bos]), await recordsOf(dia, [stash])]).toEqual(before);
 
   expect(await use(adas, "withdraw", { deposit: own.id, version: own.version, pieces: 1 })).toContain("Ada is now the holder");
-  expect(await use(adas, "read_item", { item: idOf(bos) }).catch(() => nothing)).toBe(nothing);
+  expect(await refusal(adas, "read_item", { item: idOf(bosItem) })).toBe(nothing);
   expect(await use(adas, "list_borrowed")).toEqual([]);
   expect(await recordsOf(bo, [bos])).toEqual(before[0]);
   expect(await use(await clientOf(app, dia), "list_supply_totals", { stash: idOf(stash) })).toMatchObject([{ full: 2, partial: 1, knownGrams: 560 }, {}]);
