@@ -63,8 +63,8 @@ async function* readBackup({ DB: db, PHOTOS: photos }: { DB: D1Database; PHOTOS:
 
 async function restore(backup: string, unlockKey: KeyObject, persistTo?: string) {
   // The whole file has to be right before anything is written.
-  for (const _ of open(backup, unlockKey));
-  const [first] = open(backup, unlockKey);
+  let first: Buffer | undefined;
+  for (const part of open(backup, unlockKey)) first ??= part;
   const records: Records = JSON.parse(String(first));
 
   await using storage = await openStorage(persistTo);
