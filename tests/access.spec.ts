@@ -1,12 +1,21 @@
+import type { APIResponse } from "@playwright/test";
 import { flaws } from "./support/provider.ts";
 import { addItemDirectly, expect, openAddForm, signInDirectly, test } from "./support/test.ts";
 
+/** A refusal must not repeat the callback's code and state, the app's secret or whose identity it was. */
+async function expectBareRefusal(refusal: APIResponse) {
+  expect(refusal.status()).toBe(403);
+  const text = await refusal.text();
+  expect(text).toContain("Sign-in did not work");
+  const sent = [...new URL(refusal.url()).searchParams.values()];
+  expect(sent).toHaveLength(2);
+  for (const secret of [...sent, "disposable-local-secret", "Ada"]) expect(text).not.toContain(secret);
+}
+
 for (const flaw of flaws) {
   test(`an identity for Ada with an invalid ${flaw} signs nobody in`, async ({ request }) => {
-    const refusal = await signInDirectly(request, "Ada", flaw);
+    await expectBareRefusal(await signInDirectly(request, "Ada", flaw));
 
-    expect(refusal.status()).toBe(403);
-    expect(await refusal.text()).toContain("Sign-in did not work");
     expect(await (await request.get("/")).text()).not.toContain("Ada");
   });
 }
@@ -17,11 +26,19 @@ test("a sign-in the visitor did not start signs nobody in", async ({ request, pl
   const choice = await ada.get(`${start.headers().location}&person=Ada`, { maxRedirects: 0 });
   const adasCallback = choice.headers().location!;
 
-  expect((await request.get(adasCallback)).status()).toBe(403);
+  await expectBareRefusal(await request.get(adasCallback));
   await request.get("/auth/sign-in", { maxRedirects: 0 });
-  expect((await request.get(adasCallback)).status()).toBe(403);
+  await expectBareRefusal(await request.get(adasCallback));
   expect(await (await request.get("/")).text()).not.toContain("Ada");
   await ada.dispose();
+});
+
+test("the disposable provider signs nobody in when the app is opened from another computer", async ({ request }) => {
+  const headers = { host: "zaino.example", cookie: "__Host-sign-in=state.nonce.verifier" };
+
+  for (const path of ["/auth/sign-in", "/auth/callback?code=code&state=state"]) {
+    expect((await request.get(path, { headers, maxRedirects: 0 })).status()).toBe(403);
+  }
 });
 
 test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ ada, bo }) => {
@@ -58,6 +75,9 @@ test("a signed-out visitor cannot read or change an inventory", async ({ ada, re
     expect(refusal.status()).toBe(401);
     expect(await refusal.text()).not.toMatch(/Ada|Example lamp/);
   }
+  const start = await (await request.get("/?person=Ada&owner=Ada", { headers })).text();
+  expect(start).toContain("Sign in with Google");
+  expect(start).not.toMatch(/Ada|Example lamp/);
   const inventory = await (await ada.get("/")).text();
   expect(inventory).toContain("Example lamp");
   expect(inventory).not.toContain("Taken");
@@ -156,13 +176,16 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   app,
 }) => {
   const lamp = await addItemDirectly(ada, "Example lamp");
-  const refusedSignIn = await signInDirectly(request, "Ada", "signature");
+  const earlier = app.log().length;
+  const log = () => app.log().slice(earlier);
   await bo.post(lamp, { form: { name: "Bo's attempt", weight: "" } });
   await ada.post(lamp, { form: { name: "Ada's mistake", weight: "none" } });
   await request.post("/items", { headers: { origin: app.url, cookie: "__Host-session=guess" }, form: { name: "Visitor's attempt" } });
+  const refusedSignIn = await signInDirectly(request, "Ada", "signature");
 
-  await expect.poll(app.log).toContain("Sign-in refused: OAUTH_");
-  await expect.poll(app.log).toContain("401 Unauthorized");
+  // The last request's output on both of Wrangler's streams shows that everything before it has arrived.
+  await expect.poll(log).toContain("Sign-in refused: OAUTH_");
+  await expect.poll(log).toContain("GET /auth/callback 403 Forbidden");
   const { cookies } = await ada.storageState();
   const secrets = [
     ...cookies.map(({ value }) => value),
@@ -175,7 +198,7 @@ test("failed sign-ins and rejected requests put no credentials or private conten
     "Ada",
   ];
   expect(secrets).toHaveLength(9);
-  for (const secret of secrets) expect(app.log()).not.toContain(secret);
+  for (const secret of secrets) expect(log()).not.toContain(secret);
 });
 
 test("the local app offers no way to its database around sign-in", async ({ request }) => {

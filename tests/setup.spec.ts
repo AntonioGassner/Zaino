@@ -25,13 +25,14 @@ test("without turning on test mode a fixture identity cannot sign in", async ({ 
   await using app = await startApp(state.path, provider, { FIXTURE_SIGN_IN: undefined });
 
   const start = await request.get(`${app.url}/auth/sign-in`, { maxRedirects: 0 });
-  const callback = await request.get(`${app.url}/auth/callback?code=ada&state=ada`, {
+  const callback = await request.get(`${app.url}/auth/callback?code=adas-code&state=ada`, {
     headers: { cookie: "__Host-sign-in=ada.ada.ada" },
   });
 
   for (const refusal of [start, callback]) {
     expect(refusal.status()).toBe(403);
     expect(await refusal.text()).toContain("Sign-in did not work");
+    expect(await refusal.text()).not.toMatch(/adas-code|disposable-local-secret|fixture/);
   }
   await expect.poll(app.log).toContain("Sign-in refused: fixture sign-in is off");
 });
