@@ -225,10 +225,10 @@ export async function withdraw(
   { newId, pieces, seen }: { newId: string; pieces: number; seen: string },
 ) {
   const [, , , , taken] = await db.batch<{ ownItem: string | null }>([
-    // What their owner takes back is on hand again.
+    // What their owner takes back is on hand again. If other pieces are, their holder stays as recorded.
     db
       .prepare(
-        `UPDATE items SET last_change = ?2, holder_id = CASE owner_id WHEN ?1 THEN ?1 ELSE holder_id END
+        `UPDATE items SET last_change = ?2, holder_id = CASE WHEN owner_id = ?1 AND count = ${awayPieces} THEN ?1 ELSE holder_id END
          WHERE last_change = ?3 AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE id = ?2)
            AND id = (SELECT item_id FROM deposits WHERE deposits.id = ?4 AND deposits.count >= ?5 AND (${inStash} OR ${managesOwner}))`,
       )

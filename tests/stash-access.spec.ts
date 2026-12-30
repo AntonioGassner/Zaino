@@ -54,6 +54,17 @@ test("Ada, without a role in the stash, finds and takes back her canister there 
   expect([await recordsOf(bo, Object.keys(before[0])), await recordsOf(dia, [bos])]).toEqual(before);
 });
 
+test("taking one sling back does not make Ada the holder of the slings whose holder is unknown", async ({ app, ada, dia }) => {
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  const slings = await addItemDirectly(ada, { name: "Example sling", count: "5", condition: "good", location: "Example shed" });
+  await permitDirectly(ada, slings, dia);
+  const deposit = await depositDirectly(dia, stash, "Example sling", "2");
+  const facts = async () => (await (await ada.get(slings)).text()).match(/<dl>.*<\/dl>/s)![0];
+  expect(await facts()).toMatch(/holder<\/dt><dd>Unknown<.*Availability<\/dt><dd>Available, 2 of 5</s);
+  await withdrawDirectly(ada, deposit);
+  expect(await facts()).toMatch(/holder<\/dt><dd>Unknown<.*Availability<\/dt><dd>Available, 1 of 5<.*5, 4 on hand and 1 stored</s);
+});
+
 test("after losing access to the stash, Cy can still see and return what they took there, and nothing else", async ({ page, app, ada, bo, cy, dia }) => {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
   await giveAccess(dia, stash, cy);
