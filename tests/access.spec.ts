@@ -105,6 +105,15 @@ test("Bo cannot reuse the identifier of Ada's lamp for his own item", async ({ a
   expect(await (await bo.get("/")).text()).toContain("No items yet");
 });
 
+test("a refused sign-in says that whoever was signed in still is", async ({ ada }) => {
+  const refusal = await (await signInDirectly(ada, "Bo", "signature")).text();
+
+  expect(refusal).toContain("Anyone already signed in on this device still is.");
+  expect(refusal).not.toContain("Nobody was signed in");
+  expect(refusal).toContain('<a href="/">Inventory</a>');
+  expect(await (await ada.get("/")).text()).toContain("Ada&#39;s inventory");
+});
+
 test("another website cannot change Ada's lamp through her browser", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, "Example lamp");
 

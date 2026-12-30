@@ -35,8 +35,9 @@ export function WelcomePage() {
 export function SignInRefusedPage() {
   return (
     <Page title="Sign-in did not work">
+      <InventoryLink />
       <h1>Sign-in did not work</h1>
-      <p>Nobody was signed in. You can try again.</p>
+      <p>You can try again. Anyone already signed in on this device still is.</p>
       <SignInLink />
     </Page>
   );
