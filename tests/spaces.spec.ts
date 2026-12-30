@@ -1,4 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
+import { once } from "node:events";
+import { request as startRequest, type IncomingMessage } from "node:http";
 import { runScript, type App } from "./support/app.ts";
 import {
   addItem,
@@ -413,6 +415,36 @@ test("once Dia takes back both grants, Cy's session opens and changes nothing th
   await expect(cysPage.getByRole("heading", { name: "Not found" })).toBeVisible();
   await expect(cysPage.locator("body")).not.toContainText("Example");
   await context.close();
+});
+
+test("an administrator whose access ends while their grant is still arriving gives nobody access", async ({ app, cy, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", dia);
+  await giveAccess(dia, club, cy, "administrator");
+  const cysCode = await personalCode(cy);
+  const { cookies } = await cy.storageState();
+  const body = `person=${cysCode}&role=administrator`;
+  const grant = startRequest(`${app.url}${club}/access`, {
+    method: "POST",
+    headers: {
+      origin: app.url,
+      cookie: cookies.map(({ name, value }) => `${name}=${value}`).join("; "),
+      "content-type": "application/x-www-form-urlencoded",
+      "content-length": body.length,
+    },
+  });
+  const answered = once(grant, "response") as Promise<[IncomingMessage]>;
+  grant.write(body.slice(0, 1));
+  // By the time that these are answered, the app has long begun with the grant.
+  for (const _ of [1, 2, 3]) expect((await cy.get(`${club}/access`)).status()).toBe(200);
+
+  expect((await dia.post(`${club}/access/revoke`, { form: { person: cysCode } })).status()).toBe(200);
+  grant.end(body.slice(1));
+
+  const [answer] = await answered;
+  answer.resume();
+  expect(answer.statusCode).toBe(404);
+  expect((await cy.get(club)).status()).toBe(404);
+  expect(await (await dia.get(`${club}/access`)).text()).not.toContain(cysCode);
 });
 
 test("the only administrator can neither be removed nor become a contributor", async ({ app, cy, dia }) => {

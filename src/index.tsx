@@ -107,27 +107,29 @@ app.use("/kits/*", requirePerson);
 app.use("/notes/*", requirePerson);
 app.use("/spaces/*", requirePerson);
 
-/** Opens the inventory that the path names, which is the person's own unless it names another one. */
-const openInventory: MiddlewareHandler<App> = async (c, next) => {
-  const id = c.req.param("space");
-  const space = id ? await findSpace(c.env.DB, c.var.person, id) : personalSpace(c.var.person);
-  if (!space || space.kind === "stash") return c.notFound();
-  c.set("space", space);
-  await next();
-};
-
-/** Opens the inventory that the record in the path belongs to. */
-function openOwnerOf(table: OwnedTable): MiddlewareHandler<App> {
+/** Opens the space that `find` returns, if the person has access to one. */
+function openWith(find: (c: Context<App>) => Promise<Space | null>): MiddlewareHandler<App> {
   return async (c, next) => {
-    // A photo can take long to arrive, and the person's access may end meanwhile.
+    // A form can take long to arrive, and the person's access may end meanwhile.
     if (c.req.method === "POST") await c.req.parseBody();
-    const space = await findOwner(c.env.DB, c.var.person, table, c.req.param("id")!);
+    const space = await find(c);
     if (!space) return c.notFound();
     c.set("space", space);
     await next();
   };
 }
 
+const openSpace = openWith(findSpaceInPath);
+const openInventory = openWith(async (c) => {
+  const space = await findSpaceInPath(c);
+  return space?.kind === "stash" ? null : space;
+});
+
+/** Opens the inventory that the record in the path belongs to. */
+const openOwnerOf = (table: OwnedTable) => openWith((c) => findOwner(c.env.DB, c.var.person, table, c.req.param("id")!));
+
+const requireAdministrator: MiddlewareHandler<App> = async (c, next) =>
+  c.var.space.role === "administrator" ? next() : refuse(c);
 const requireManager: MiddlewareHandler<App> = async (c, next) => (canManage(c.var.space) ? next() : refuse(c));
 
 app.on("GET", ["/items/new", "/spaces/:space/items/new"], openInventory, requireManager, (c) =>
@@ -183,8 +185,7 @@ app.post("/items/:id/condition", openOwnerOf("items"), async (c) => {
   return showItem(c, 409, `${itemChanged}.`);
 });
 
-app.post("/items/:id/owner", openOwnerOf("items"), async (c) => {
-  if (c.var.space.role !== "administrator") return refuse(c);
+app.post("/items/:id/owner", openOwnerOf("items"), requireAdministrator, async (c) => {
   const id = c.req.param("id");
   const form = await c.req.parseBody();
   const right = (await administeredAssociations(c)).find((association) => association.id === form.owner);
@@ -309,23 +310,13 @@ app.get("/spaces", async (c) => {
   return c.html(<SpacesPage person={c.var.person} spaces={await listSharedSpaces(c.env.DB, c.var.person)} />);
 });
 
-app.get("/spaces/:space", async (c) => {
-  const { person } = c.var;
-  const space = await findSpace(c.env.DB, person, c.req.param("space"));
-  if (!space) return c.notFound();
+app.get("/spaces/:space", openSpace, async (c) => {
+  const { person, space } = c.var;
   if (space.kind === "stash") return c.html(<StashPage person={person} stash={space} />);
   return c.html(<InventoryPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
 });
 
-/** Opens a space whose access the person administers. */
-const openAdministered: MiddlewareHandler<App> = async (c, next) => {
-  const space = await findSpace(c.env.DB, c.var.person, c.req.param("space")!);
-  if (!space) return c.notFound();
-  if (space.role !== "administrator") return refuse(c);
-  c.set("space", space);
-  await next();
-};
-app.use("/spaces/:space/access/*", openAdministered);
+app.use("/spaces/:space/access/*", openSpace, requireAdministrator);
 
 app.get("/spaces/:space/access", (c) => showAccess(c));
 
@@ -379,6 +370,12 @@ app.notFound((c) => c.html(<MessagePage title="Not found" text="There is nothing
 
 const itemChanged =
   "Nothing was saved, because the item changed after you opened this page. You see it as it is now. Make your change again";
+
+/** The space that the path names, which is the person's own unless it names another one. */
+async function findSpaceInPath(c: Context<App>) {
+  const id = c.req.param("space");
+  return id ? findSpace(c.env.DB, c.var.person, id) : personalSpace(c.var.person);
+}
 
 /** Between these the person can correct who owns an item. Private inventories stay out of it, also their own. */
 async function administeredAssociations(c: Context<App>) {
