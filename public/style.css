@@ -24,6 +24,7 @@ a {
 
 nav a {
   display: inline-block;
+  margin-inline-end: 1rem;
   padding-block: 0.75rem;
 }
 
@@ -43,7 +44,8 @@ form {
   margin-block: 1rem;
 }
 
-input {
+input,
+select {
   min-height: 3rem;
   box-sizing: border-box;
   padding-inline: 0.75rem;
@@ -81,7 +83,18 @@ button,
   list-style: none;
 }
 
-.items a {
+fieldset {
+  margin: 0;
+  border: 0;
+}
+
+input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 1.5rem;
+}
+
+.items a,
+.items label {
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -139,4 +152,8 @@ dd {
 
 :disabled {
   opacity: 0.5;
+}
+
+small {
+  display: block;
 }

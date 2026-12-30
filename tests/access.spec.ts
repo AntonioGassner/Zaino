@@ -1,6 +1,6 @@
 import type { APIResponse } from "@playwright/test";
 import { exampleSettings, flaws } from "./support/provider.ts";
-import { addItemDirectly, bluePhoto, expect, openAddForm, redPhoto, signInDirectly, test } from "./support/test.ts";
+import { addItemDirectly, addKitDirectly, bluePhoto, expect, itemEntry, openAddForm, openForm, redPhoto, signInDirectly, test } from "./support/test.ts";
 
 /** A refusal must not repeat the callback's code and state, the app's secret or whose identity it was. */
 async function expectBareRefusal(refusal: APIResponse) {
@@ -42,8 +42,8 @@ test("the disposable provider signs nobody in when the app is opened from anothe
 });
 
 test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ ada, bo }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "100");
-  await addItemDirectly(bo, "Example pot", "300");
+  const lamp = await addItemDirectly(ada, { name: "Example lamp", weight: "100" });
+  await addItemDirectly(bo, { name: "Example pot", weight: "300" });
 
   const inventory = await (await bo.get("/")).text();
   expect(inventory).toContain("Bo&#39;s inventory");
@@ -55,7 +55,7 @@ test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ 
   const read = await bo.get(lamp);
   expect(read.status()).toBe(404);
   expect(await read.text()).not.toMatch(/Ada|Example lamp|100/);
-  const change = await bo.post(lamp, { form: { name: "Taken", weight: "1", owner: "Ada" } });
+  const change = await bo.post(lamp, { form: { ...itemEntry({ name: "Taken", weight: "1" }), owner: "Ada" } });
   expect(change.status()).toBe(404);
   expect(await change.text()).not.toMatch(/Ada|Example lamp|100/);
 
@@ -63,9 +63,9 @@ test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ 
 });
 
 test("a signed-out visitor cannot read or change an inventory", async ({ ada, request, app }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp");
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" });
   const headers = { origin: app.url, cookie: "__Host-session=guess", "x-user": "Ada" };
-  const form = { name: "Taken", weight: "", owner: "Ada" };
+  const form = { ...itemEntry({ name: "Taken" }), owner: "Ada" };
 
   const refusals = [
     await request.get(lamp, { headers }),
@@ -87,9 +87,64 @@ test("a signed-out visitor cannot read or change an inventory", async ({ ada, re
   expect(inventory).not.toContain("Taken");
 });
 
+test("Bo and a signed-out visitor cannot use Ada's kits, split her count or confirm a sighting", async ({ ada, bo, request, app }) => {
+  const sling = await addItemDirectly(ada, { name: "Example sling", count: "3", weight: "50", location: "Example shed" });
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" });
+  const kit = await addKitDirectly(ada, "Example kit", [sling]);
+  const split = { ...(await openForm(ada, sling)), pieces: "1", distinction: "", condition: "worn" };
+  const newKit = { ...(await openForm(ada, "/kits/new")), name: "Taken" };
+  const change = { name: "Taken", "items[]": lamp.replace("/items/", "") };
+  // The forms carry new identifiers each time they are opened.
+  const pages = async () => {
+    const texts = await Promise.all(["/", "/kits", kit, sling, lamp].map(async (path) => (await ada.get(path)).text()));
+    return texts.map((text) => text.replace(/name="id" value="[^"]*"/g, ""));
+  };
+  const before = await pages();
+  const headers = { origin: app.url, cookie: "__Host-session=guess" };
+
+  for (const [visitor, options, status] of [[bo, {}, 404], [request, { headers }, 401]] as const) {
+    for (const refusal of [
+      await visitor.get(kit, options),
+      await visitor.post(kit, { ...options, form: change }),
+      await visitor.post(`${sling}/split`, { ...options, form: split }),
+      await visitor.post(`${sling}/sighting`, options),
+    ]) {
+      expect(refusal.status()).toBe(status);
+      expect(await refusal.text()).not.toMatch(/Ada|Example/);
+    }
+  }
+  for (const path of ["/kits", "/kits/new"]) {
+    expect((await request.get(path, { headers })).status()).toBe(401);
+    const bosOwn = await bo.get(path);
+    expect(bosOwn.status()).toBe(200);
+    expect(await bosOwn.text()).not.toMatch(/Ada|Example/);
+  }
+  expect((await request.post("/kits", { headers, form: newKit })).status()).toBe(401);
+  expect((await bo.post("/kits", { form: newKit })).status()).toBe(409);
+  expect(await pages()).toEqual(before);
+});
+
+test("Bo cannot reach Ada's records by reusing their identifiers for his own", async ({ ada, bo }) => {
+  const lamp = await addItemDirectly(ada, { name: "Example lamp", weight: "100" });
+  const kit = await addKitDirectly(ada, "Example kit", [lamp]);
+  const pots = await addItemDirectly(bo, { name: "Example pot", count: "2" });
+  const potId = pots.replace("/items/", "");
+
+  const split = { id: lamp.replace("/items/", ""), pieces: "1", distinction: "", condition: "worn" };
+  expect((await bo.post(`${pots}/split`, { form: split })).status()).toBe(409);
+  const taken = { ...(await openForm(bo, "/kits/new")), id: kit.replace("/kits/", ""), name: "Taken", "items[]": potId };
+  expect((await bo.post("/kits", { form: taken })).status()).toBe(404);
+
+  expect(await (await ada.get(lamp)).text()).toMatch(/Example lamp.*Ada.*100 g/s);
+  const adasKit = await (await ada.get(kit)).text();
+  expect(adasKit).toMatch(/Example kit.*100 g known.*Example lamp/s);
+  expect(adasKit).not.toMatch(/Taken|Example pot/);
+  expect(await (await bo.get(pots)).text()).toContain("<dt>Count</dt><dd>2</dd>");
+});
+
 test("a supplied identity does not make Bo act as Ada", async ({ ada, bo }) => {
-  await addItemDirectly(ada, "Example lamp");
-  const claims = { person: "Ada", owner_id: "Ada", name: "Bo's pot", weight: "" };
+  await addItemDirectly(ada, { name: "Example lamp" });
+  const claims = { person: "Ada", owner_id: "Ada", ...itemEntry({ name: "Bo's pot" }) };
 
   await bo.post("/items?person=Ada&owner=Ada", {
     form: { ...(await openAddForm(bo)), ...claims },
@@ -101,7 +156,7 @@ test("a supplied identity does not make Bo act as Ada", async ({ ada, bo }) => {
 });
 
 test("an add form that Ada opened saves nothing once Bo is signed in", async ({ ada, bo }) => {
-  const adasForm = { ...(await openAddForm(ada)), name: "Example lamp", weight: "100" };
+  const adasForm = { ...(await openAddForm(ada)), ...itemEntry({ weight: "100" }) };
 
   const answer = await bo.post("/items", { form: adasForm });
 
@@ -111,7 +166,7 @@ test("an add form that Ada opened saves nothing once Bo is signed in", async ({ 
 });
 
 test("sending one add form twice adds one item", async ({ ada }) => {
-  const form = { ...(await openAddForm(ada)), name: "Example lamp", weight: "100" };
+  const form = { ...(await openAddForm(ada)), ...itemEntry({ weight: "100" }) };
 
   const answers = [await ada.post("/items", { form }), await ada.post("/items", { form })];
 
@@ -120,8 +175,8 @@ test("sending one add form twice adds one item", async ({ ada }) => {
 });
 
 test("Bo cannot reuse the identifier of Ada's lamp for his own item", async ({ ada, bo }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "100");
-  const form = { ...(await openAddForm(bo)), id: lamp.replace("/items/", ""), name: "Taken", weight: "1" };
+  const lamp = await addItemDirectly(ada, { name: "Example lamp", weight: "100" });
+  const form = { ...(await openAddForm(bo)), id: lamp.replace("/items/", ""), ...itemEntry({ name: "Taken", weight: "1" }) };
 
   expect((await bo.post("/items", { form })).status()).toBe(404);
 
@@ -139,33 +194,40 @@ test("a refused sign-in says that whoever was signed in still is", async ({ ada 
 });
 
 test("the item forms ask the browser not to remember what was typed", async ({ ada }) => {
-  for (const path of [await addItemDirectly(ada, "Example lamp"), "/items/new"]) {
+  for (const path of [await addItemDirectly(ada, { name: "Example lamp" }), "/items/new"]) {
     expect(await (await ada.get(path)).text()).toMatch(/<form[^>]* autocomplete="off"/);
   }
 });
 
 test("another website cannot change Ada's lamp through her browser", async ({ ada }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp");
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" });
 
-  const change = await ada.post(lamp, { form: { name: "Taken", weight: "" }, headers: { origin: "https://example.com" } });
+  const change = await ada.post(lamp, { form: itemEntry({ name: "Taken" }), headers: { origin: "https://example.com" } });
 
   expect(change.status()).toBe(403);
   expect(await (await ada.get(lamp)).text()).toContain("Example lamp");
 });
 
-test("an item without a name or with an impossible weight is not saved", async ({ ada }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "100");
-  const mistakes: Record<string, string>[] = [
-    { name: " ", weight: "100" },
-    { name: "x".repeat(201), weight: "100" },
-    { name: "Example lamp", weight: "0" },
-    { name: "Example lamp", weight: "-5" },
-    { name: "Example lamp", weight: "1.5" },
-    { name: "Example lamp", weight: "10000000" },
-    { name: "Example lamp" },
+test("an item with a missing or impossible entry is not saved", async ({ ada }) => {
+  const lamp = await addItemDirectly(ada, { name: "Example lamp", weight: "100" });
+  const mistakes = [
+    { name: " " },
+    { name: "x".repeat(201) },
+    { weight: "0" },
+    { weight: "-5" },
+    { weight: "1.5" },
+    { weight: "10000000" },
+    { count: "" },
+    { count: "0" },
+    { count: "1.5" },
+    { count: "10000" },
   ];
 
-  for (const form of mistakes) {
+  const incomplete = Object.keys(itemEntry()).map((field) => {
+    const { [field]: _, ...rest } = itemEntry() as Record<string, string>;
+    return rest;
+  });
+  for (const form of [...mistakes.map(itemEntry), ...incomplete]) {
     expect((await ada.post(lamp, { form })).status()).toBe(400);
     expect((await ada.post("/items", { form: { ...(await openAddForm(ada)), ...form } })).status()).toBe(400);
   }
@@ -179,13 +241,16 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   request,
   app,
 }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const earlier = app.log().length;
   const log = () => app.log().slice(earlier);
-  await bo.post(lamp, { multipart: { name: "Bo's attempt", weight: "", photo: bluePhoto } });
-  await ada.post(lamp, { form: { name: "Ada's mistake", weight: "none" } });
-  await ada.post(lamp, { multipart: { name: "Ada's mistake", weight: "", photo: { ...bluePhoto, buffer: Buffer.from("not an image") } } });
-  await request.post("/items", { headers: { origin: app.url, cookie: "__Host-session=guess" }, form: { name: "Visitor's attempt" } });
+  await bo.post(lamp, { multipart: { ...itemEntry({ name: "Bo's attempt" }), photo: bluePhoto } });
+  await ada.post(lamp, { form: itemEntry({ name: "Ada's mistake", weight: "none" }) });
+  await ada.post(lamp, { multipart: { ...itemEntry({ name: "Ada's mistake" }), photo: { ...bluePhoto, buffer: Buffer.from("not an image") } } });
+  await request.post("/items", { headers: { origin: app.url, cookie: "__Host-session=guess" }, form: itemEntry({ name: "Visitor's attempt" }) });
+  await ada.post(lamp, { form: itemEntry({ name: "Ada's mistake", location: "Example shed", condition: "lost" }) });
+  await ada.post(`${lamp}/split`, { form: { pieces: "none", distinction: "Ada's mistake" } });
+  await ada.post("/kits", { form: { ...(await openForm(ada, "/kits/new")), name: "Ada's mistake", "items[]": "guess" } });
   const refusedSignIn = await signInDirectly(request, "Ada", "signature");
 
   // The last request's output on both of Wrangler's streams shows that everything before it has arrived.
@@ -198,12 +263,13 @@ test("failed sign-ins and rejected requests put no credentials or private conten
     exampleSettings.OIDC_CLIENT_SECRET,
     "guess",
     "Example lamp",
+    "Example shed",
     bluePhoto.name,
     "attempt",
     "mistake",
     "Ada",
   ];
-  expect(secrets).toHaveLength(10);
+  expect(secrets).toHaveLength(11);
   for (const secret of secrets) expect(log()).not.toContain(secret);
 });
 
@@ -214,7 +280,7 @@ test("the local app offers no way to its database around sign-in", async ({ requ
 });
 
 test("nothing that Ada's browser receives opens her photo around sign-in", async ({ ada, request }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const received: string[] = [];
   for (const path of ["/", lamp, `${lamp}/photo`]) {
     const answer = await ada.get(path);

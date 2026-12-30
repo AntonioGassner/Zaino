@@ -1,9 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { exampleSettings, type Provider } from "./provider.ts";
 
 export type App = Awaited<ReturnType<typeof startApp>>;
@@ -72,6 +73,15 @@ export async function startApp(state: string, provider: Provider, changes: NodeJ
       await exited;
     },
   };
+}
+
+/** Changes the local database, or the index of the photo bucket, while the app runs. */
+export function alter(app: App, store: "d1/miniflare-D1DatabaseObject" | "r2/miniflare-R2BucketObject", sql: string) {
+  const directory = join(app.state, "v3", store);
+  const file = readdirSync(directory).find((name) => /^[\da-f]{64}\.sqlite$/.test(name))!;
+  const database = new DatabaseSync(join(directory, file));
+  database.exec(sql);
+  database.close();
 }
 
 async function freePort() {

@@ -9,7 +9,7 @@ test("Ada reopens the same inventory after the app restarts", async ({ provider,
     await using app = await startApp(state.path, provider);
     const ada = await playwright.request.newContext({ baseURL: app.url, extraHTTPHeaders: { origin: app.url } });
     await signInDirectly(ada, "Ada");
-    lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+    lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   }
 
   await using app = await startApp(state.path, provider);

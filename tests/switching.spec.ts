@@ -3,7 +3,7 @@ import { addItem, expect, redPhoto, signIn, test } from "./support/test.ts";
 
 async function openAdasLamp(page: Page) {
   await signIn(page, "Ada");
-  await addItem(page, "Example lamp", "", redPhoto);
+  await addItem(page, "Example lamp", { photo: redPhoto });
 }
 
 async function expectNothingOfAdas(page: Page, lamp: string) {

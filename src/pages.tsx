@@ -1,6 +1,16 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
-import { heaviestGrams, longestName, withoutPhoto, type Item } from "./inventory";
+import {
+  availability,
+  conditions,
+  heaviestGrams,
+  highestCount,
+  longestText,
+  withoutPhoto,
+  type Condition,
+  type Item,
+} from "./inventory";
+import { chosenItems, type Kit } from "./kits";
 import type { Person } from "./sessions";
 
 /** `personId` is whose page this is, or empty when nobody is signed in. Leave it out if the page doesn't tell. */
@@ -69,11 +79,10 @@ export function InventoryPage({ person, items }: { person: Person; items: Item[]
     <Page title="Inventory" personId={person.id}>
       <h1>{person.name}'s inventory</h1>
       {items.length === 0 ? <p>No items yet</p> : <p>{totalWeight(items)}</p>}
-      {missingPhotos > 0 && (
-        <nav>
-          <a href="/items/without-photo">Without a photo ({missingPhotos})</a>
-        </nav>
-      )}
+      <nav>
+        <a href="/kits">Kits</a>
+        {missingPhotos > 0 && <a href="/items/without-photo">Without a photo ({missingPhotos})</a>}
+      </nav>
       <ItemList items={items} />
       <a class="button" href="/items/new">
         Add an item
@@ -102,13 +111,24 @@ function ItemList({ items }: { items: Item[] }) {
       {items.map((item) => (
         <li>
           <a href={`/items/${item.id}`}>
-            {item.photoKey ? <img class="thumbnail" src={photoPath(item)} alt="" loading="lazy" /> : <span class="thumbnail" />}
-            <span class="name">{item.name}</span>
-            <span class="weight">{weight(item)}</span>
+            <ItemSummary item={item} />
           </a>
         </li>
       ))}
     </ul>
+  );
+}
+
+function ItemSummary({ item }: { item: Item }) {
+  return (
+    <>
+      {item.photoKey ? <img class="thumbnail" src={photoPath(item)} alt="" loading="lazy" /> : <span class="thumbnail" />}
+      <span class="name">
+        {item.name}
+        <small>{setsApart(item)}</small>
+      </span>
+      <span class="weight">{weight(item)}</span>
+    </>
   );
 }
 
@@ -119,16 +139,34 @@ export function NewItemPage(props: { person: Person; typed?: TypedItem; problem?
       <InventoryLink />
       <h1>Add an item</h1>
       <ItemForm action="/items" typed={typed} problem={problem} button="Add item">
-        <input type="hidden" name="owner" value={person.id} />
-        <input type="hidden" name="id" value={crypto.randomUUID()} />
+        <NewRecordFields owner={person} />
       </ItemForm>
     </Page>
   );
 }
 
+/** Whose record the form makes, and an identifier that lets it be sent twice without making two. */
+function NewRecordFields({ owner }: { owner: Person }) {
+  return (
+    <>
+      <input type="hidden" name="owner" value={owner.id} />
+      <input type="hidden" name="id" value={crypto.randomUUID()} />
+    </>
+  );
+}
+
 export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem; problem?: string }) {
   const { person, item, problem } = props;
-  const typed = props.typed ?? { name: item.name, weight: item.weightGrams?.toString() };
+  const typed = props.typed ?? {
+    name: item.name,
+    count: item.count.toString(),
+    counted: item.count.toString(),
+    weight: item.weightGrams?.toString(),
+    distinction: item.distinction,
+    condition: item.condition,
+    holder: item.holder && "owner",
+    location: item.location,
+  };
   return (
     <Page title={item.name} personId={person.id}>
       <InventoryLink />
@@ -137,12 +175,147 @@ export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem;
       <dl>
         <dt>Owner</dt>
         <dd>{person.name}</dd>
+        <dt>Last recorded holder</dt>
+        <dd>{item.holder ?? "Unknown"}</dd>
+        <dt>Location</dt>
+        <dd>{item.location ?? "Unknown"}</dd>
+        <dt>Condition</dt>
+        <dd>{item.condition ? conditionNames[item.condition] : "Unknown"}</dd>
+        <dt>Availability</dt>
+        <dd>{availability(item)}</dd>
+        <dt>Last checked</dt>
+        <dd>{item.lastCheckedAt ? <Day seconds={item.lastCheckedAt} /> : "No sighting confirmed"}</dd>
+        {item.distinction && (
+          <>
+            <dt>Sets it apart</dt>
+            <dd>{item.distinction}</dd>
+          </>
+        )}
+        <dt>Count</dt>
+        <dd>{item.count}</dd>
         <dt>Weight</dt>
-        <dd>{weight(item)}</dd>
+        <dd>
+          {item.count > 1 && item.weightGrams !== null && `${item.weightGrams} g each, `}
+          {weight(item)}
+          {item.count > 1 && item.weightGrams !== null && " together"}
+        </dd>
       </dl>
+      <form method="post" action={`/items/${item.id}/sighting`}>
+        <button class="quiet">I have just seen it and its details are right</button>
+      </form>
+      {item.count > 1 && (
+        <>
+          <h2>Split off pieces</h2>
+          <form method="post" action={`/items/${item.id}/split`} autocomplete="off">
+            <input type="hidden" name="id" value={crypto.randomUUID()} />
+            <label>
+              How many to split off
+              <input name="pieces" value="1" type="number" min="1" max={item.count - 1} required />
+            </label>
+            <DifferenceFields typed={item} />
+            <button>Split off</button>
+          </form>
+        </>
+      )}
       <h2>Edit item</h2>
-      <ItemForm action={`/items/${item.id}`} typed={typed} problem={problem} button="Save changes" />
+      <ItemForm action={`/items/${item.id}`} typed={typed} problem={problem} button="Save changes">
+        <input type="hidden" name="counted" value={text(typed.counted)} />
+      </ItemForm>
     </Page>
+  );
+}
+
+export function KitsPage({ person, kits }: { person: Person; kits: Pick<Kit, "id" | "name">[] }) {
+  return (
+    <Page title="Kits" personId={person.id}>
+      <InventoryLink />
+      <h1>Kits</h1>
+      {kits.length === 0 && <p>No kits yet</p>}
+      <ul class="items">
+        {kits.map(({ id, name }) => (
+          <li>
+            <a href={`/kits/${id}`}>{name}</a>
+          </li>
+        ))}
+      </ul>
+      <a class="button" href="/kits/new">
+        Make a kit
+      </a>
+    </Page>
+  );
+}
+
+export function NewKitPage(props: { person: Person; items: Item[]; typed?: Record<string, unknown>; problem?: string }) {
+  const { person, items, typed = {}, problem } = props;
+  return (
+    <Page title="Make a kit" personId={person.id}>
+      <KitsLink />
+      <h1>Make a kit</h1>
+      <KitForm action="/kits" name={typed.name} chosen={chosenItems(typed)} items={items} problem={problem} button="Make kit">
+        <NewRecordFields owner={person} />
+      </KitForm>
+    </Page>
+  );
+}
+
+/** `items` is the owner's whole inventory, from which the form chooses. */
+export function KitPage(props: { person: Person; kit: Kit; items: Item[]; typed?: Record<string, unknown>; problem?: string }) {
+  const { person, kit, items, typed, problem } = props;
+  const packed = items.filter(({ id }) => kit.itemIds.includes(id));
+  return (
+    <Page title={kit.name} personId={person.id}>
+      <KitsLink />
+      <h1>{kit.name}</h1>
+      {packed.length === 0 ? <p>Nothing in this kit yet</p> : <p>{totalWeight(packed)}</p>}
+      <ItemList items={packed} />
+      <h2>Change kit</h2>
+      <KitForm
+        action={`/kits/${kit.id}`}
+        name={typed ? typed.name : kit.name}
+        chosen={typed ? chosenItems(typed) : kit.itemIds}
+        items={items}
+        problem={problem}
+        button="Save changes"
+      />
+    </Page>
+  );
+}
+
+function KitForm(props: {
+  action: string;
+  name: unknown;
+  chosen: unknown[];
+  items: Item[];
+  problem?: string;
+  button: string;
+  children?: Child;
+}) {
+  const { action, name, chosen, items, problem, button, children } = props;
+  return (
+    <form method="post" action={action} autocomplete="off">
+      {children}
+      {problem && <p role="alert">{problem}</p>}
+      <NameField value={name} />
+      <fieldset class="items">
+        <legend>What is in it</legend>
+        {items.map((item) => (
+          <label>
+            <input type="checkbox" name="items[]" value={item.id} checked={chosen.includes(item.id)} />
+            <ItemSummary item={item} />
+          </label>
+        ))}
+      </fieldset>
+      <button>{button}</button>
+    </form>
+  );
+}
+
+function KitsLink() {
+  return (
+    <nav>
+      <a href="/">Inventory</a>
+      <a href="/kits">Kits</a>
+    </nav>
   );
 }
 
@@ -157,7 +330,14 @@ function InventoryLink() {
 /** The item form's fields as text, so that a rejected entry can be corrected. */
 interface TypedItem {
   name?: unknown;
+  count?: unknown;
+  /** The count when the form was opened. */
+  counted?: unknown;
   weight?: unknown;
+  distinction?: unknown;
+  condition?: unknown;
+  holder?: unknown;
+  location?: unknown;
 }
 
 function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; button: string; children?: Child }) {
@@ -167,20 +347,13 @@ function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; 
     <form method="post" action={action} enctype="multipart/form-data" autocomplete="off">
       {children}
       {problem && <p role="alert">{problem}</p>}
+      <NameField value={typed?.name} />
       <label>
-        Name
-        <input
-          name="name"
-          value={text(typed?.name)}
-          required
-          maxlength={longestName}
-          // The server refuses a blank name too, but its answer cannot give back the chosen photo.
-          pattern=".*\S.*"
-          title="Not only spaces"
-        />
+        How many identical pieces
+        <input name="count" value={text(typed?.count ?? "1")} type="number" min="1" max={highestCount} required />
       </label>
       <label>
-        Weight in grams
+        Weight in grams of one piece
         <input
           name="weight"
           value={text(typed?.weight)}
@@ -189,6 +362,20 @@ function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; 
           max={heaviestGrams}
           placeholder="Leave empty if unknown"
         />
+      </label>
+      <DifferenceFields typed={typed} />
+      <label>
+        Who has it
+        <select name="holder">
+          <option value="">Unknown</option>
+          <option value="owner" selected={typed?.holder === "owner"}>
+            I have it
+          </option>
+        </select>
+      </label>
+      <label>
+        Where it is
+        <input name="location" value={text(typed?.location)} maxlength={longestText} placeholder="Leave empty if unknown" />
       </label>
       <label>
         Photo
@@ -201,6 +388,67 @@ function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; 
   );
 }
 
+function NameField({ value }: { value: unknown }) {
+  return (
+    <label>
+      Name
+      <input
+        name="name"
+        value={text(value)}
+        required
+        maxlength={longestText}
+        // The server refuses a blank name too, but its answer cannot give back a chosen photo.
+        pattern=".*\S.*"
+        title="Not only spaces"
+      />
+    </label>
+  );
+}
+
+function DifferenceFields({ typed }: { typed?: TypedItem }) {
+  return (
+    <>
+      <label>
+        What sets it apart from similar gear
+        <input
+          name="distinction"
+          value={text(typed?.distinction)}
+          maxlength={longestText}
+          placeholder="Such as 60 m, dynamic"
+        />
+      </label>
+      <label>
+        Condition
+        <select name="condition">
+          <option value="">Unknown</option>
+          {conditions.map((condition) => (
+            <option value={condition} selected={typed?.condition === condition}>
+              {conditionNames[condition]}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+const conditionNames: Record<Condition, string> = { good: "Good", worn: "Worn", broken: "Broken", spoiled: "Spoiled" };
+
+/** What tells the item apart from others with the same name. */
+function setsApart({ count, distinction, condition }: Item) {
+  return [count > 1 && `${count} pieces`, distinction, condition && conditionNames[condition]].filter(Boolean).join(" · ");
+}
+
+function Day({ seconds }: { seconds: number }) {
+  const moment = new Date(seconds * 1000).toISOString();
+  return (
+    <>
+      <time datetime={moment}>{moment.slice(0, 10)} UTC</time>
+      <script src="/time.js" />
+    </>
+  );
+}
+
 function photoPath({ id }: Item) {
   return `/items/${id}/photo`;
 }
@@ -209,12 +457,13 @@ function text(field: unknown) {
   return typeof field === "string" ? field : "";
 }
 
-function weight({ weightGrams }: Item) {
-  return weightGrams === null ? "Unknown weight" : `${weightGrams} g`;
+/** The weight of all the item's pieces. */
+function weight({ count, weightGrams }: Item) {
+  return weightGrams === null ? "Unknown weight" : `${count * weightGrams} g`;
 }
 
 function totalWeight(items: Item[]) {
-  const known = items.reduce((total, item) => total + (item.weightGrams ?? 0), 0);
-  const missing = items.filter((item) => item.weightGrams === null).length;
+  const known = items.reduce((total, item) => total + item.count * (item.weightGrams ?? 0), 0);
+  const missing = items.reduce((total, item) => total + (item.weightGrams === null ? item.count : 0), 0);
   return `${known} g known, ${missing} ${missing === 1 ? "weight" : "weights"} missing`;
 }

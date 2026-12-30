@@ -5,6 +5,8 @@ import {
   bluePhoto,
   choosePhoto,
   expect,
+  fact,
+  itemEntry,
   openAddForm,
   progressivePhoto,
   redPhoto,
@@ -34,9 +36,9 @@ async function expectColour(photo: Locator, colour: "red" | "blue") {
 
 test("Ada tells similar lamps apart by photo, then updates one and reopens it", async ({ page }) => {
   await signIn(page, "Ada");
-  await addItem(page, "Example lamp", "", redPhoto);
+  await addItem(page, "Example lamp", { photo: redPhoto });
   const red = page.locator(`a[href="${new URL(page.url()).pathname}"]`);
-  await addItem(page, "Example lamp", "", bluePhoto);
+  await addItem(page, "Example lamp", { photo: bluePhoto });
   const blue = page.locator(`a[href="${new URL(page.url()).pathname}"]`);
   await page.getByRole("link", { name: "Inventory" }).click();
   await expectColour(red.locator("img"), "red");
@@ -53,12 +55,12 @@ test("Ada tells similar lamps apart by photo, then updates one and reopens it", 
   await expectColour(blue.locator("img"), "red");
   await blue.click();
   await expectColour(photo, "red");
-  await expect(page.getByRole("definition")).toHaveText(["Ada", "Unknown weight"]);
+  await expect(fact(page, "Weight")).toHaveText("Unknown weight");
 });
 
 test("Ada finds the items without a photo, edits one and adds its photo later", async ({ page }) => {
   await signIn(page, "Ada");
-  await addItem(page, "Example lamp", "100", redPhoto);
+  await addItem(page, "Example lamp", { weight: "100", photo: redPhoto });
   await addItem(page, "Example pot");
   await addItem(page, "Example rope");
   const items = page.getByRole("listitem");
@@ -73,7 +75,7 @@ test("Ada finds the items without a photo, edits one and adds its photo later", 
   await page.getByRole("link", { name: "Example pot" }).click();
   await page.getByLabel("Weight in grams").fill("300");
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByRole("definition")).toHaveText(["Ada", "300 g"]);
+  await expect(fact(page, "Weight")).toHaveText("300 g");
   await openMissing(2);
   await page.getByRole("link", { name: "Example pot" }).click();
   await choosePhoto(page, bluePhoto);
@@ -106,7 +108,7 @@ test("a camera photo is saved small, upright and without where it was taken", as
   const segment = Buffer.concat([Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif]);
   const [start, rest] = [Buffer.from(pixels.slice(0, 2)), Buffer.from(pixels.slice(2))];
 
-  await addItem(page, "Example lamp", "", { ...redPhoto, buffer: Buffer.concat([start, segment, rest]) });
+  await addItem(page, "Example lamp", { photo: { ...redPhoto, buffer: Buffer.concat([start, segment, rest]) } });
 
   const photo = page.getByRole("img", { name: "Photo of Example lamp" });
   await expectColour(photo, "red");
@@ -129,7 +131,7 @@ test("no photo can be chosen while the script that shrinks it is missing, and th
 
 test("a file the browser cannot open as a picture is refused and the current photo stays", async ({ page }) => {
   await signIn(page, "Ada");
-  await addItem(page, "Example lamp", "", redPhoto);
+  await addItem(page, "Example lamp", { photo: redPhoto });
 
   await choosePhoto(page, damagedPhoto);
 
@@ -155,8 +157,8 @@ test("a name of only spaces is refused before the chosen photo is lost", async (
 });
 
 test("Bo and a signed-out visitor can neither open nor replace the photo of Ada's lamp", async ({ ada, bo, request, app }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
-  const multipart = { name: "Taken", weight: "1", photo: bluePhoto };
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
+  const multipart = { ...itemEntry({ name: "Taken", weight: "1" }), photo: bluePhoto };
   const headers = { origin: app.url, cookie: "__Host-session=guess" };
 
   for (const [refusal, status] of [
@@ -184,7 +186,7 @@ function altered(position: number, hex: string) {
 }
 
 test("a file that is not a usable JPEG image changes no photo and adds no item", async ({ ada }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
   const invalid = [
     { ...bluePhoto, buffer: Buffer.from("not an image") },
@@ -203,7 +205,7 @@ test("a file that is not a usable JPEG image changes no photo and adds no item",
   ];
 
   for (const photo of invalid) {
-    const entry = { name: "Changed", weight: "1", photo };
+    const entry = { ...itemEntry({ name: "Changed", weight: "1" }), photo };
     for (const [path, multipart] of [[lamp, entry], ["/items", { ...(await openAddForm(ada)), ...entry }]] as const) {
       const refusal = await ada.post(path, { multipart });
       expect(refusal.status()).toBe(400);
@@ -218,9 +220,9 @@ test("a file that is not a usable JPEG image changes no photo and adds no item",
 });
 
 test("a progressive JPEG image sent directly becomes the photo", async ({ ada }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
 
-  await ada.post(lamp, { multipart: { name: "Example lamp", weight: "", photo: progressivePhoto } });
+  await ada.post(lamp, { multipart: { ...itemEntry(), photo: progressivePhoto } });
 
   expect(await (await ada.get(`${lamp}/photo`)).body()).toEqual(progressivePhoto.buffer);
 });

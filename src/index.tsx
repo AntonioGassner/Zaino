@@ -1,4 +1,4 @@
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
@@ -7,8 +7,32 @@ import type { CookieOptions } from "hono/utils/cookie";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
-import { addItem, editItem, findItem, isItemId, listItems, openPhoto, readItemEntry, withoutPhoto } from "./inventory";
-import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage, WithoutPhotoPage } from "./pages";
+import {
+  addItem,
+  confirmSighting,
+  editItem,
+  findItem,
+  isNewId,
+  listItems,
+  openPhoto,
+  readItemEntry,
+  readSplitEntry,
+  splitItem,
+  withoutPhoto,
+} from "./inventory";
+import { addKit, editKit, findKit, listKits, readKitEntry } from "./kits";
+import {
+  InventoryPage,
+  ItemPage,
+  KitPage,
+  KitsPage,
+  MessagePage,
+  NewItemPage,
+  NewKitPage,
+  SignInRefusedPage,
+  WelcomePage,
+  WithoutPhotoPage,
+} from "./pages";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
 
 const cookie = { prefix: "host", path: "/", secure: true, httpOnly: true, sameSite: "Lax" } satisfies CookieOptions;
@@ -46,12 +70,14 @@ app.get("/", async (c) => {
   return c.html(<InventoryPage person={person} items={await listItems(c.env.DB, person)} />);
 });
 
-app.use("/items/*", async (c, next) => {
+const requirePerson: MiddlewareHandler<App> = async (c, next) => {
   const person = await signedInPerson(c);
   if (!person) return c.html(<WelcomePage />, 401);
   c.set("person", person);
   await next();
-});
+};
+app.use("/items/*", requirePerson);
+app.use("/kits/*", requirePerson);
 
 app.get("/items/new", (c) => c.html(<NewItemPage person={c.var.person} />));
 
@@ -59,7 +85,7 @@ app.post("/items", async (c) => {
   const { person } = c.var;
   const form = await c.req.parseBody();
   // Someone else may have signed in since the form was opened, and must not receive its item.
-  if (form.owner !== person.id || !isItemId(form.id)) {
+  if (form.owner !== person.id || !isNewId(form.id)) {
     return c.html(<MessagePage title="Nothing was saved" text="Open your inventory and add the item again." />, 409);
   }
   const entry = await readItemEntry(form);
@@ -94,8 +120,74 @@ app.post("/items/:id", async (c) => {
   if ("problem" in entry) {
     return c.html(<ItemPage person={c.var.person} item={item} typed={form} problem={entry.problem} />, 400);
   }
-  await editItem(c.env, c.var.person, item.id, entry);
+  if (await editItem(c.env, c.var.person, item.id, entry, Number(form.counted))) {
+    return c.redirect(`/items/${item.id}`, 303);
+  }
+  const current = (await findItem(c.env.DB, c.var.person, item.id))!; // Nothing removes items.
+  const problem = `The count changed to ${current.count} since you opened this page. Check it and save again.`;
+  const count = current.count.toString();
+  const typed = { ...form, count, counted: count };
+  return c.html(<ItemPage person={c.var.person} item={current} typed={typed} problem={problem} />, 409);
+});
+
+app.post("/items/:id/split", async (c) => {
+  const { person } = c.var;
+  const item = await findItem(c.env.DB, person, c.req.param("id"));
+  if (!item) return c.notFound();
+  const entry = readSplitEntry(await c.req.parseBody());
+  if ("problem" in entry) return c.html(<MessagePage title="Nothing was split" text={entry.problem} />, 400);
+  await splitItem(c.env, person, item.id, entry);
+  if (await findItem(c.env.DB, person, entry.newId)) return c.redirect(`/items/${entry.newId}`, 303);
+  return c.html(<MessagePage title="Nothing was split" text="At least one piece has to stay. Open the item again." />, 409);
+});
+
+app.post("/items/:id/sighting", async (c) => {
+  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
+  if (!item) return c.notFound();
+  await confirmSighting(c.env.DB, c.var.person, item.id);
   return c.redirect(`/items/${item.id}`, 303);
+});
+
+app.get("/kits", async (c) => {
+  return c.html(<KitsPage person={c.var.person} kits={await listKits(c.env.DB, c.var.person)} />);
+});
+
+app.get("/kits/new", async (c) => {
+  return c.html(<NewKitPage person={c.var.person} items={await listItems(c.env.DB, c.var.person)} />);
+});
+
+app.post("/kits", async (c) => {
+  const { person } = c.var;
+  const form = await c.req.parseBody();
+  // Someone else may have signed in since the form was opened, and must not receive its kit.
+  if (form.owner !== person.id || !isNewId(form.id)) {
+    return c.html(<MessagePage title="Nothing was saved" text="Open your kits and make the kit again." />, 409);
+  }
+  const items = await listItems(c.env.DB, person);
+  const entry = readKitEntry(form, items);
+  if ("problem" in entry) return c.html(<NewKitPage person={person} items={items} typed={form} problem={entry.problem} />, 400);
+  await addKit(c.env.DB, person, form.id, entry);
+  return c.redirect(`/kits/${form.id}`, 303);
+});
+
+app.get("/kits/:id", async (c) => {
+  const kit = await findKit(c.env.DB, c.var.person, c.req.param("id"));
+  if (!kit) return c.notFound();
+  return c.html(<KitPage person={c.var.person} kit={kit} items={await listItems(c.env.DB, c.var.person)} />);
+});
+
+app.post("/kits/:id", async (c) => {
+  const { person } = c.var;
+  const kit = await findKit(c.env.DB, person, c.req.param("id"));
+  if (!kit) return c.notFound();
+  const form = await c.req.parseBody();
+  const items = await listItems(c.env.DB, person);
+  const entry = readKitEntry(form, items);
+  if ("problem" in entry) {
+    return c.html(<KitPage person={person} kit={kit} items={items} typed={form} problem={entry.problem} />, 400);
+  }
+  await editKit(c.env.DB, person, kit.id, entry);
+  return c.redirect(`/kits/${kit.id}`, 303);
 });
 
 app.get("/auth/sign-in", async (c) => {

@@ -1,26 +1,16 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import type { App } from "./support/app.ts";
-import { addItemDirectly, bluePhoto, expect, openAddForm, redPhoto, test } from "./support/test.ts";
+import { alter, type App } from "./support/app.ts";
+import { addItemDirectly, bluePhoto, expect, itemEntry, openAddForm, redPhoto, test } from "./support/test.ts";
 
-const entry = (photo: typeof redPhoto) => ({ name: "Example lamp", weight: "", photo });
+const entry = (photo: typeof redPhoto) => ({ ...itemEntry(), photo });
 
 function storedPhotos(app: App) {
   return readdirSync(join(app.state, "v3/r2/zaino-photos/blobs")).length;
 }
 
-/** Changes the local database, or the index of the photo bucket, while the app runs. */
-function alter(app: App, store: "d1/miniflare-D1DatabaseObject" | "r2/miniflare-R2BucketObject", sql: string) {
-  const directory = join(app.state, "v3", store);
-  const file = readdirSync(directory).find((name) => /^[\da-f]{64}\.sqlite$/.test(name))!;
-  const database = new DatabaseSync(join(directory, file));
-  database.exec(sql);
-  database.close();
-}
-
 test("a photo that was replaced or came with a repeated add form is not kept", async ({ ada, app }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const stored = storedPhotos(app);
 
   await ada.post(lamp, { multipart: entry(bluePhoto) });
@@ -34,7 +24,7 @@ test("a photo that was replaced or came with a repeated add form is not kept", a
 });
 
 test("a failure of the photo storage is logged with its cause and nothing private", async ({ ada, app }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const earlier = app.log().length;
   const log = () => app.log().slice(earlier);
 
@@ -51,7 +41,7 @@ test("a failure of the photo storage is logged with its cause and nothing privat
 });
 
 test("when an item cannot be saved, its new photo is not kept and the current one stays", async ({ ada, app }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const stored = storedPhotos(app);
   const added = { ...(await openAddForm(ada)), ...entry(bluePhoto) };
 
@@ -66,7 +56,7 @@ test("when an item cannot be saved, its new photo is not kept and the current on
 });
 
 test("a saved change is not reported as a failure when the old photo cannot be removed", async ({ ada, app }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const earlier = app.log().length;
   alter(app, "r2/miniflare-R2BucketObject", "CREATE TRIGGER stuck BEFORE DELETE ON _mf_objects BEGIN SELECT RAISE(ABORT, 'stuck'); END");
 

@@ -59,18 +59,42 @@ export async function signIn(page: Page, person: Person) {
   await page.getByRole("link", { name: person }).click();
 }
 
-export async function addItem(page: Page, name: string, weight = "", photo?: typeof redPhoto) {
+/** What the item form sends when only a name is filled in, with changes. */
+export function itemEntry(changes: Partial<Record<keyof typeof emptyEntry, string>> = {}) {
+  return { ...emptyEntry, ...changes };
+}
+
+const emptyEntry = { name: "Example lamp", count: "1", weight: "", distinction: "", condition: "", holder: "", location: "" };
+
+interface Choices {
+  count?: string;
+  weight?: string;
+  distinction?: string;
+  condition?: string;
+  photo?: Photo;
+}
+
+export async function addItem(page: Page, name: string, choices: Choices = {}) {
+  const { count = "1", weight = "", distinction = "", condition = "Unknown", photo } = choices;
   await page.goto("/");
   await page.getByRole("link", { name: "Add an item" }).click();
   await page.getByLabel("Name").fill(name);
+  await page.getByLabel("How many").fill(count);
   await page.getByLabel("Weight in grams").fill(weight);
+  await page.getByLabel("What sets it apart").fill(distinction);
+  await page.getByLabel("Condition").selectOption(condition);
   if (photo) await choosePhoto(page, photo);
   await page.getByRole("button", { name: "Add item" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
 }
 
+/** What the item's page says about one of its facts. */
+export function fact(page: Page, name: string) {
+  return page.locator("dt", { hasText: name }).locator("+ dd");
+}
+
 /** Chooses a photo once the page lets a person do so, which Playwright would not wait for. */
-export async function choosePhoto(page: Page, photo: typeof redPhoto) {
+export async function choosePhoto(page: Page, photo: Photo) {
   await expect(page.getByLabel("Photo")).toBeEnabled();
   await page.getByLabel("Photo").setInputFiles(photo);
 }
@@ -85,8 +109,11 @@ export async function signInDirectly(request: APIRequestContext, person: Person,
 }
 
 /** The hidden fields of a freshly opened add form. */
-export async function openAddForm(owner: APIRequestContext): Promise<Record<string, string>> {
-  const page = await (await owner.get("/items/new")).text();
+export const openAddForm = (owner: APIRequestContext) => openForm(owner, "/items/new");
+
+/** The hidden fields of the forms on a freshly opened page. */
+export async function openForm(owner: APIRequestContext, path: string): Promise<Record<string, string>> {
+  const page = await (await owner.get(path)).text();
   return Object.fromEntries([...page.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(([, name, value]) => [name, value]));
 }
 
@@ -100,10 +127,21 @@ export const bluePhoto = photo("blue-lamp.jpg");
 /** Blue, and stored in several passes as many websites and editors do. */
 export const progressivePhoto = photo("progressive.jpg");
 
+type Photo = typeof redPhoto;
+
 /** Adds an item with direct requests and returns its path. */
-export async function addItemDirectly(owner: APIRequestContext, name: string, weight = "", photo?: typeof redPhoto) {
-  const fields = { ...(await openAddForm(owner)), name, weight };
+export async function addItemDirectly(owner: APIRequestContext, entry: Parameters<typeof itemEntry>[0], photo?: Photo) {
+  const fields = { ...(await openAddForm(owner)), ...itemEntry(entry) };
   const added = await owner.post("/items", { multipart: photo ? { ...fields, photo } : fields });
+  expect(added.status()).toBe(200);
+  return new URL(added.url()).pathname;
+}
+
+/** Makes a kit of the items at these paths with direct requests and returns its path. */
+export async function addKitDirectly(owner: APIRequestContext, name: string, items: string[]) {
+  const form = new URLSearchParams({ ...(await openForm(owner, "/kits/new")), name });
+  for (const item of items) form.append("items[]", item.replace("/items/", ""));
+  const added = await owner.post("/kits", { data: form.toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
   expect(added.status()).toBe(200);
   return new URL(added.url()).pathname;
 }

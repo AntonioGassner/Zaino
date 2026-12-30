@@ -1,8 +1,8 @@
-import { addItem, expect, signIn, test } from "./support/test.ts";
+import { addItem, expect, fact, signIn, test } from "./support/test.ts";
 
 test("the total shows the known weight and how many weights are missing", async ({ page }) => {
   await signIn(page, "Ada");
-  await addItem(page, "Example pot", "100");
+  await addItem(page, "Example pot", { weight: "100" });
   await addItem(page, "Example lamp");
   await expect(page.getByText("Unknown weight")).toBeVisible();
 
@@ -28,5 +28,6 @@ test("Ada edits her lamp and finds it in the same inventory after signing in aga
   await page.getByRole("link", { name: "Example headlamp" }).click();
 
   expect(page.url()).toBe(lamp);
-  await expect(page.getByRole("definition")).toHaveText(["Ada", "85 g"]);
+  await expect(fact(page, "Owner")).toHaveText("Ada");
+  await expect(fact(page, "Weight")).toHaveText("85 g");
 });
