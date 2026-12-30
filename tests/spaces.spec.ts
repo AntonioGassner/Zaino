@@ -17,6 +17,7 @@ import {
   itemEntry,
   openAddForm,
   openForm,
+  openSplitForm,
   personalCode,
   recordsOf,
   redPhoto,
@@ -154,6 +155,25 @@ test("a condition form opened before the item changed saves nothing, and neither
   for (const _ of [1, 2]) expect((await cy.post(`${drill}/condition`, { form: again })).status()).toBe(200);
   expect((await dia.post(drill, { form: { ...beforeCy, ...itemEntry({ name: "Example drill" }) } })).status()).toBe(409);
   expect(await (await dia.get(drill)).text()).toContain("<dt>Condition</dt><dd>Good</dd>");
+});
+
+test("a split or a sighting from a page opened before the item changed is refused", async ({ app, cy, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", dia);
+  await giveAccess(dia, club, cy);
+  const known = { name: "Example sling", count: "4", condition: "good", location: "Example shed" };
+  const slings = await addItemDirectly(dia, known, undefined, club);
+  const [split, cysPage] = [{ ...(await openSplitForm(dia, slings)), pieces: "2", condition: "good" }, await openForm(cy, slings)];
+
+  await cy.post(`${slings}/condition`, { form: { ...cysPage, condition: "broken" } });
+  const refusedSplit = await dia.post(`${slings}/split`, { form: split });
+  const refusedSighting = await cy.post(`${slings}/sighting`, { form: cysPage });
+
+  expect(refusedSplit.status()).toBe(409);
+  expect(await refusedSplit.text()).toContain("the item changed");
+  expect(refusedSighting.status()).toBe(409);
+  expect(await refusedSighting.text()).toContain("Nothing was saved, because the item changed after you opened this page.");
+  expect(await (await dia.get(slings)).text()).toMatch(/<dt>Condition<\/dt><dd>Broken.*No sighting confirmed.*<dt>Count<\/dt><dd>4</s);
+  expect((await (await dia.get(club)).text()).match(/<li>/g)).toHaveLength(1);
 });
 
 test("Cy cannot manage access, items or kits of the club and the stash by direct request", async ({ app, bo, cy, dia }) => {

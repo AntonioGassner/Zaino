@@ -197,18 +197,19 @@ app.post("/items/:id/owner", openOwnerOf("items"), requireAdministrator, async (
 
 app.post("/items/:id/split", openOwnerOf("items"), requireManager, async (c) => {
   const { space } = c.var;
-  const item = await findItem(c.env.DB, space, c.req.param("id"));
-  if (!item) return c.notFound();
   const entry = readSplitEntry(await c.req.parseBody());
   if ("problem" in entry) return c.html(<MessagePage title="Nothing was split" text={entry.problem} />, 400);
-  await splitItem(c.env, space, item.id, entry);
+  await splitItem(c.env, space, c.req.param("id"), entry);
   if (await findItem(c.env.DB, space, entry.newId)) return c.redirect(`/items/${entry.newId}`, 303);
-  return c.html(<MessagePage title="Nothing was split" text="At least one piece has to stay. Open the item again." />, 409);
+  const problem = "Either the item changed after you opened its page, or no piece would have stayed. Open the item again.";
+  return c.html(<MessagePage title="Nothing was split" text={problem} />, 409);
 });
 
 app.post("/items/:id/sighting", openOwnerOf("items"), async (c) => {
-  await confirmSighting(c.env.DB, c.var.space, c.req.param("id"));
-  return c.redirect(`/items/${c.req.param("id")}`, 303);
+  const id = c.req.param("id");
+  const { seen } = await c.req.parseBody();
+  if (typeof seen === "string" && (await confirmSighting(c.env.DB, c.var.space, id, seen))) return c.redirect(`/items/${id}`, 303);
+  return showItem(c, 409, `${itemChanged}.`);
 });
 
 app.on("GET", ["/kits", "/spaces/:space/kits"], openInventory, async (c) => {

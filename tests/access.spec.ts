@@ -140,7 +140,7 @@ test("Bo cannot reach Ada's records by reusing their identifiers for his own", a
   const pots = await addItemDirectly(bo, { name: "Example pot", count: "2" });
   const potId = pots.replace("/items/", "");
 
-  const split = { id: lamp.replace("/items/", ""), pieces: "1", distinction: "", condition: "worn" };
+  const split = { ...(await openSplitForm(bo, pots)), id: lamp.replace("/items/", "") };
   expect((await bo.post(`${pots}/split`, { form: split })).status()).toBe(409);
   const taken = { ...(await openForm(bo, "/kits/new")), id: kit.replace("/kits/", ""), name: "Taken", "items[]": potId };
   expect((await bo.post("/kits", { form: taken })).status()).toBe(404);

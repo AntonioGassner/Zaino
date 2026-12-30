@@ -95,7 +95,7 @@ function readItemDetails(owner: Space, form: Record<string, unknown>): Omit<Item
 }
 
 /** What someone entered to split pieces off an item. */
-interface SplitEntry extends Difference {
+interface SplitEntry extends Difference, Pick<Change, "seen"> {
   /** The identifier of the item that the pieces become. */
   newId: string;
   pieces: number;
@@ -103,11 +103,11 @@ interface SplitEntry extends Difference {
 
 /** The usable content of a submitted split form, or what its sender needs to correct. */
 export function readSplitEntry(form: Record<string, unknown>): SplitEntry | { problem: string } {
-  if (!isNewId(form.id)) return { problem: "Open the item again to split it." };
+  if (!isNewId(form.id) || typeof form.seen !== "string") return { problem: "Open the item again to split it." };
   const pieces = readWholeNumber(form.pieces, highestCount);
   if (pieces === null) return { problem: "Give the number of pieces to split off as a whole number." };
   const difference = readDifference(form);
-  return "problem" in difference ? difference : { newId: form.id, pieces, ...difference };
+  return "problem" in difference ? difference : { newId: form.id, seen: form.seen, pieces, ...difference };
 }
 
 function readDifference(form: Record<string, unknown>): Difference | { problem: string } {
@@ -258,8 +258,8 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
 
 /**
  * Makes some of the item's pieces an item of their own, in the same kits and with a copy of the photo. It keeps the last
- * checked date, because splitting is not a sighting. Changes nothing if no piece would be left or the new identifier is
- * taken, so a form that is sent twice splits once.
+ * checked date, because splitting is not a sighting. Changes nothing if no piece would be left, the new identifier is
+ * taken or the item has changed since the form was opened, so a form that is sent twice splits once.
  */
 export async function splitItem(env: Env, owner: Space, id: string, entry: SplitEntry) {
   const photo = await openPhoto(env, owner, id);
@@ -268,8 +268,8 @@ export async function splitItem(env: Env, owner: Space, id: string, entry: Split
     const [, split] = await env.DB.batch([
       env.DB.prepare(
         `UPDATE items SET count = count - ?1, last_change = ?4
-         WHERE id = ?2 AND owner_id = ?3 AND count > ?1 AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
-      ).bind(entry.pieces, id, owner.id, entry.newId),
+         WHERE id = ?2 AND owner_id = ?3 AND last_change = ?5 AND count > ?1 AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
+      ).bind(entry.pieces, id, owner.id, entry.newId, entry.seen),
       env.DB.prepare(
         `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, holder_id, location,
            last_checked_at, photo_key)
@@ -288,9 +288,16 @@ export async function splitItem(env: Env, owner: Space, id: string, entry: Split
   });
 }
 
-/** Records that someone has just seen the item and that its details are right. */
-export async function confirmSighting(db: D1Database, owner: Space, id: string) {
-  await db.prepare("UPDATE items SET last_checked_at = unixepoch() WHERE id = ? AND owner_id = ?").bind(id, owner.id).run();
+/**
+ * Records that someone has just seen the item and that its details are right. Returns false and changes nothing if the
+ * details have changed since they were shown.
+ */
+export async function confirmSighting(db: D1Database, owner: Space, id: string, seen: string) {
+  const { meta } = await db
+    .prepare("UPDATE items SET last_checked_at = unixepoch() WHERE id = ? AND owner_id = ? AND last_change = ?")
+    .bind(id, owner.id, seen)
+    .run();
+  return meta.changes > 0;
 }
 
 /**

@@ -266,10 +266,14 @@ function NewRecordFields({ owner }: { owner: Space }) {
 function ChangeFields({ seen }: { seen: unknown }) {
   return (
     <>
-      <input type="hidden" name="seen" value={text(seen)} />
+      <SeenField seen={seen} />
       <input type="hidden" name="change" value={crypto.randomUUID()} />
     </>
   );
+}
+
+function SeenField({ seen }: { seen: unknown }) {
+  return <input type="hidden" name="seen" value={text(seen)} />;
 }
 
 /** `otherOwners` are those that the person can record as the right owner instead. */
@@ -327,6 +331,7 @@ export function ItemPage(props: {
         </dd>
       </dl>
       <form method="post" action={`/items/${item.id}/sighting`}>
+        <SeenField seen={item.lastChange} />
         <button class="quiet">I have just seen it and its details are right</button>
       </form>
       {canManage(owner) && item.count > 1 && (
@@ -334,6 +339,7 @@ export function ItemPage(props: {
           <h2>Split off pieces</h2>
           <form method="post" action={`/items/${item.id}/split`} autocomplete="off">
             <input type="hidden" name="id" value={crypto.randomUUID()} />
+            <SeenField seen={item.lastChange} />
             <label>
               How many to split off
               <input name="pieces" value="1" type="number" min="1" max={item.count - 1} required />

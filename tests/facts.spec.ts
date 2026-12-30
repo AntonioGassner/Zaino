@@ -88,7 +88,7 @@ test("only a confirmed sighting changes when a rope was last checked", async ({ 
 test("marking a drill broken makes it unavailable and changes no other fact", async ({ ada, app }) => {
   const known = { name: "Example drill", condition: "good", holder: "owner", location: "Example shed" };
   const drill = await addItemDirectly(ada, known);
-  await ada.post(`${drill}/sighting`);
+  await ada.post(`${drill}/sighting`, { form: await openForm(ada, drill) });
   backdateSightings(app);
   const before = await shownFacts(ada, drill);
   expect(before).toMatchObject({ Owner: "Ada", "Last recorded holder": "Ada", Location: "Example shed", Condition: "Good", Availability: "Available" });
@@ -102,7 +102,7 @@ test("marking a drill broken makes it unavailable and changes no other fact", as
 test("splitting changes the last checked date, holder and location of neither part", async ({ ada, app }) => {
   const known = { name: "Example rope", count: "3", weight: "3600", condition: "good", holder: "owner", location: "Example shed" };
   const ropes = await addItemDirectly(ada, known);
-  await ada.post(`${ropes}/sighting`);
+  await ada.post(`${ropes}/sighting`, { form: await openForm(ada, ropes) });
   backdateSightings(app);
   const before = await shownFacts(ada, ropes);
   expect(before).toMatchObject({ "Last recorded holder": "Ada", Location: "Example shed", Availability: "Available" });
