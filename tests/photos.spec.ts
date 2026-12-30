@@ -1,5 +1,21 @@
 import type { Locator } from "@playwright/test";
-import { addItem, addItemDirectly, bluePhoto, expect, openAddForm, redPhoto, signIn, test } from "./support/test.ts";
+import {
+  addItem,
+  addItemDirectly,
+  bluePhoto,
+  expect,
+  openAddForm,
+  progressivePhoto,
+  redPhoto,
+  signIn,
+  test,
+} from "./support/test.ts";
+
+/** It starts and ends as a JPEG image, with nothing usable in between. */
+const damagedPhoto = {
+  ...redPhoto,
+  buffer: Buffer.concat([redPhoto.buffer.subarray(0, 20), Buffer.alloc(500), redPhoto.buffer.subarray(-2)]),
+};
 
 /** Checks which of the generated pictures the browser actually shows. */
 async function expectColour(photo: Locator, colour: "red" | "blue") {
@@ -101,10 +117,8 @@ test("a camera photo is saved small, upright and without where it was taken", as
 test("a file the browser cannot open as a picture is refused and the current photo stays", async ({ page }) => {
   await signIn(page, "Ada");
   await addItem(page, "Example lamp", "", redPhoto);
-  // It starts and ends as a JPEG image, with nothing usable in between.
-  const damaged = Buffer.concat([redPhoto.buffer.subarray(0, 20), Buffer.alloc(500), redPhoto.buffer.subarray(-2)]);
 
-  await page.getByLabel("Photo").setInputFiles({ ...redPhoto, buffer: damaged });
+  await page.getByLabel("Photo").setInputFiles(damagedPhoto);
 
   await expect(page.getByRole("alert")).toHaveText("This file is not a picture your browser can open. Choose another one.");
   await page.getByRole("button", { name: "Save changes" }).click();
@@ -149,7 +163,14 @@ test("Bo and a signed-out visitor can neither open nor replace the photo of Ada'
   expect(await (await ada.get(lamp)).text()).toMatch(/Example lamp.*Ada.*Unknown weight/s);
 });
 
-test("a file that is not a complete JPEG image changes no photo and adds no item", async ({ ada }) => {
+/** The blue photo with other bytes at one place, which its browser then refuses to open. */
+function altered(position: number, hex: string) {
+  const buffer = Buffer.from(bluePhoto.buffer);
+  buffer.write(hex, position, "hex");
+  return { ...bluePhoto, buffer };
+}
+
+test("a file that is not a usable JPEG image changes no photo and adds no item", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
   const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
   const invalid = [
@@ -158,6 +179,11 @@ test("a file that is not a complete JPEG image changes no photo and adds no item
     { ...bluePhoto, buffer: bluePhoto.buffer.subarray(0, 400) },
     { ...bluePhoto, buffer: Buffer.alloc(0) },
     { ...bluePhoto, buffer: Buffer.concat([bluePhoto.buffer.subarray(0, 400), Buffer.alloc(10_000_000), bluePhoto.buffer.subarray(400)]) },
+    damagedPhoto,
+    altered(0x1ee, "fffe"), // no quantization tables
+    altered(0x27d, "0000"), // no height
+    altered(0x290, "ff"), // impossible Huffman codes
+    altered(0x2ea, "33"), // pixels that use a missing Huffman table
     "not a file",
   ];
 
@@ -174,4 +200,12 @@ test("a file that is not a complete JPEG image changes no photo and adds no item
   const inventory = await (await ada.get("/")).text();
   expect(inventory).toContain("0 g known, 1 weight missing");
   expect(inventory).not.toContain("Changed");
+});
+
+test("a progressive JPEG image sent directly becomes the photo", async ({ ada }) => {
+  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+
+  await ada.post(lamp, { multipart: { name: "Example lamp", weight: "", photo: progressivePhoto } });
+
+  expect(await (await ada.get(`${lamp}/photo`)).body()).toEqual(progressivePhoto.buffer);
 });

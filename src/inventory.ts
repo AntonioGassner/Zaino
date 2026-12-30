@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { isJpeg } from "./jpeg";
 import type { Person } from "./sessions";
 
 export interface ItemDetails {
@@ -37,12 +38,7 @@ async function readPhoto(field: unknown): Promise<ArrayBuffer | { problem: strin
   // Browsers send a file without a name or content when nobody chose one, which Workers read as an empty text.
   if (field === undefined || field === "") return null;
   const photo = field instanceof File && field.size <= largestPhotoBytes ? await field.arrayBuffer() : null;
-  return photo && isCompleteJpeg(new Uint8Array(photo)) ? photo : { problem: "Choose a JPEG photo of up to 10 MB." };
-}
-
-/** Whether the bytes start and end as a JPEG image does. Decoding every pixel is left to the browser that sends it. */
-function isCompleteJpeg(bytes: Uint8Array) {
-  return bytes.subarray(0, 3).toHex() === "ffd8ff" && bytes.subarray(-2).toHex() === "ffd9";
+  return photo && isJpeg(new Uint8Array(photo)) ? photo : { problem: "Choose a JPEG photo of up to 10 MB." };
 }
 
 function readItemDetails(form: Record<string, unknown>): ItemDetails | { problem: string } {

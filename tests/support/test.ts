@@ -91,6 +91,8 @@ function photo(name: string) {
 
 export const redPhoto = photo("red-lamp.jpg");
 export const bluePhoto = photo("blue-lamp.jpg");
+/** Blue, and stored in several passes as many websites and editors do. */
+export const progressivePhoto = photo("progressive.jpg");
 
 /** Adds an item with direct requests and returns its path. */
 export async function addItemDirectly(owner: APIRequestContext, name: string, weight = "", photo?: typeof redPhoto) {
