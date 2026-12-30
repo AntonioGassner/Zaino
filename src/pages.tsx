@@ -192,7 +192,8 @@ function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; 
       </label>
       <label>
         Photo
-        <input name="photo" type="file" accept="image/*" />
+        {/* photo.js enables it, so that no photo leaves the phone at full size or with its location. */}
+        <input name="photo" type="file" accept="image/*" disabled />
       </label>
       <button>{button}</button>
       <script src="/photo.js" />

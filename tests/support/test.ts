@@ -64,9 +64,15 @@ export async function addItem(page: Page, name: string, weight = "", photo?: typ
   await page.getByRole("link", { name: "Add an item" }).click();
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Weight in grams").fill(weight);
-  if (photo) await page.getByLabel("Photo").setInputFiles(photo);
+  if (photo) await choosePhoto(page, photo);
   await page.getByRole("button", { name: "Add item" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
+}
+
+/** Chooses a photo once the page lets a person do so, which Playwright would not wait for. */
+export async function choosePhoto(page: Page, photo: typeof redPhoto) {
+  await expect(page.getByLabel("Photo")).toBeEnabled();
+  await page.getByLabel("Photo").setInputFiles(photo);
 }
 
 /** Goes through the identity flow with direct requests and returns the app's answer to the identity. */

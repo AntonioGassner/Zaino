@@ -3,6 +3,7 @@ import {
   addItem,
   addItemDirectly,
   bluePhoto,
+  choosePhoto,
   expect,
   openAddForm,
   progressivePhoto,
@@ -44,7 +45,7 @@ test("Ada tells similar lamps apart by photo, then updates one and reopens it", 
   await blue.click();
   const photo = page.getByRole("img", { name: "Photo of Example lamp" });
   await expectColour(photo, "blue");
-  await page.getByLabel("Photo").setInputFiles(redPhoto);
+  await choosePhoto(page, redPhoto);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expectColour(photo, "red");
 
@@ -75,7 +76,7 @@ test("Ada finds the items without a photo, edits one and adds its photo later", 
   await expect(page.getByRole("definition")).toHaveText(["Ada", "300 g"]);
   await openMissing(2);
   await page.getByRole("link", { name: "Example pot" }).click();
-  await page.getByLabel("Photo").setInputFiles(bluePhoto);
+  await choosePhoto(page, bluePhoto);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expectColour(page.getByRole("img", { name: "Photo of Example pot" }), "blue");
 
@@ -114,17 +115,29 @@ test("a camera photo is saved small, upright and without where it was taken", as
   expect(saved.includes("Example cave entrance")).toBe(false);
 });
 
+test("no photo can be chosen while the script that shrinks it is missing, and the item can still be added", async ({ page }) => {
+  await signIn(page, "Ada");
+  await page.route("**/photo.js", (route) => route.abort());
+  await page.goto("/items/new");
+
+  await expect(page.getByLabel("Photo")).toBeDisabled();
+  await page.getByLabel("Name").fill("Example lamp");
+  await page.getByRole("button", { name: "Add item" }).click();
+
+  await expect(page.getByRole("heading", { name: "Example lamp" })).toBeVisible();
+});
+
 test("a file the browser cannot open as a picture is refused and the current photo stays", async ({ page }) => {
   await signIn(page, "Ada");
   await addItem(page, "Example lamp", "", redPhoto);
 
-  await page.getByLabel("Photo").setInputFiles(damagedPhoto);
+  await choosePhoto(page, damagedPhoto);
 
   await expect(page.getByRole("alert")).toHaveText("This file is not a picture your browser can open. Choose another one.");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("alert")).toBeHidden();
   await expectColour(page.getByRole("img", { name: "Photo of Example lamp" }), "red");
-  await page.getByLabel("Photo").setInputFiles(bluePhoto);
+  await choosePhoto(page, bluePhoto);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expectColour(page.getByRole("img", { name: "Photo of Example lamp" }), "blue");
 });
@@ -133,7 +146,7 @@ test("a name of only spaces is refused before the chosen photo is lost", async (
   await signIn(page, "Ada");
   await page.goto("/items/new");
   await page.getByLabel("Name").fill("  ");
-  await page.getByLabel("Photo").setInputFiles(redPhoto);
+  await choosePhoto(page, redPhoto);
   await page.getByRole("button", { name: "Add item" }).click();
   await page.getByLabel("Name").fill("Example lamp");
   await page.getByRole("button", { name: "Add item" }).click();

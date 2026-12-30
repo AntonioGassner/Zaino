@@ -23,6 +23,7 @@ input.addEventListener("change", async () => {
     input.disabled = button.disabled = false;
   }
 });
+input.disabled = false;
 
 async function shrink(file) {
   const picture = await createImageBitmap(file);
