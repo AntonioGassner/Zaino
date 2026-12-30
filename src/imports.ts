@@ -37,11 +37,16 @@ const unreadable = "Zaino cannot read this file. Save the list as a CSV file in 
 /** The list in an uploaded file, or what its sender needs to correct. No problem ever quotes the file. */
 export async function readListFile(owner: Space, file: unknown): Promise<List | { problem: string }> {
   if (!(file instanceof File)) return { problem: "Choose the file with your list." };
+  const text = decode(await file.arrayBuffer());
+  return text === null ? { problem: unreadable } : readList(owner, text);
+}
+
+/** null when the bytes are not UTF-8. */
+function decode(bytes: ArrayBuffer) {
   try {
-    return readList(owner, new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
-  } catch (error) {
-    if (error instanceof TypeError) return { problem: unreadable };
-    throw error;
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null; // Decoding fails for no other reason.
   }
 }
 
