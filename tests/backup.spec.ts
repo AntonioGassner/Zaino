@@ -460,10 +460,13 @@ test("a damaged backup or the wrong key leaves an empty copy empty, and nothing 
     "nothing in it": Buffer.alloc(0),
   };
   using copy = copyOf(empty);
-  const damaged = join(files.directory, "damaged.backup");
-  for (const [damage, bytes] of Object.entries(damages)) {
+  // None of these restores may write anything, so they do not have to wait for each other.
+  const attempts = Object.entries(damages).map(async ([damage, bytes]) => {
+    const damaged = join(files.directory, `${damage}.backup`);
     writeFileSync(damaged, bytes);
-    const refused = runScript("backup:restore", copy.path, files.unlockKey, damaged);
+    return [damage, await startScript("backup:restore", copy.path, files.unlockKey, damaged)] as const;
+  });
+  for (const [damage, refused] of await Promise.all(attempts)) {
     expect(refused.status, damage).toBe(1);
     expect(refused.output, damage).toContain("Nothing was restored. The backup is damaged");
     expect(refused.output, damage).not.toMatch(privateContent);
