@@ -66,6 +66,7 @@ export async function startApp(state: string, provider: Provider, changes: NodeJ
   return {
     url: `http://localhost:${port}`,
     log: () => log,
+    state,
     async [Symbol.asyncDispose]() {
       stop();
       await exited;
