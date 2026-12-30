@@ -1,0 +1,119 @@
+import { correctOwner, findItem, type Item } from "./inventory";
+import type { Person } from "./sessions";
+import {
+  findCandidate,
+  findOwner,
+  findSpace,
+  grantAccess,
+  hasAccess,
+  listAdministeredAssociations,
+  needsAdministrator,
+  nobodyHasCode,
+  nothingToSee,
+  onlyAdministrators,
+  revokeAccess,
+  type Candidate,
+  type SharedRole,
+  type Space,
+} from "./spaces";
+
+/**
+ * A change that agents can only ask for. Which changes these are is provisional. It names records by their identifiers,
+ * so that the request always shows what its person can see now.
+ */
+export type SensitiveChange =
+  | { kind: "grant"; space: string; person: string; role: SharedRole }
+  | { kind: "revoke"; space: string; person: string }
+  /** `owner` is the right one, and `version` the item's `lastChange` when the agent read it. */
+  | { kind: "owner"; item: string; version: string; owner: string };
+
+/** The change with its records as they are now. */
+type OpenChange =
+  | { kind: "grant"; space: Space; candidate: Candidate; role: SharedRole }
+  | { kind: "revoke"; space: Space; candidate: Candidate }
+  | { kind: "owner"; item: Item; owner: Space; right: Space };
+
+/** `agent` is the name of the one that asks. */
+export type OpenRequest = OpenChange & { id: string; agent: string };
+
+/** Leaves the change for the person to confirm. Asking for the same change again adds nothing. */
+export async function requestChange(db: D1Database, person: Person, agentId: string, change: SensitiveChange) {
+  const open = await openChange(db, person, change);
+  if ("problem" in open) return open;
+  await db
+    .prepare("INSERT INTO agent_requests (id, agent_id, change) VALUES (?, ?, ?) ON CONFLICT (agent_id, change) DO NOTHING")
+    .bind(crypto.randomUUID(), agentId, JSON.stringify(change))
+    .run();
+  return null;
+}
+
+/** The requests that the person can confirm now. */
+export async function listRequests(db: D1Database, person: Person): Promise<OpenRequest[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT agent_requests.id, agents.name AS agent, change FROM agent_requests JOIN agents ON agents.id = agent_id
+       WHERE person_id = ? AND expires_at > unixepoch() ORDER BY agent_requests.rowid`,
+    )
+    .bind(person.id)
+    .all<{ id: string; agent: string; change: string }>();
+  const requests = results.map(async ({ id, agent, change }) => {
+    const open = await openChange(db, person, JSON.parse(change));
+    return "problem" in open ? [] : [{ id, agent, ...open }];
+  });
+  return (await Promise.all(requests)).flat();
+}
+
+/**
+ * Ends the request, so that it can be answered once. Returns null when the person has no such request. Otherwise
+ * `carryOut` makes the change with what the person may do now, or returns a problem and changes nothing.
+ */
+export async function takeRequest(db: D1Database, person: Person, id: string) {
+  const request = await db
+    .prepare(
+      `DELETE FROM agent_requests WHERE id = ? AND agent_id IN (SELECT id FROM agents WHERE person_id = ? AND expires_at > unixepoch())
+       RETURNING change`,
+    )
+    .bind(id, person.id)
+    .first<{ change: string }>();
+  return request && { carryOut: () => carryOut(db, person, id, JSON.parse(request.change)) };
+}
+
+async function carryOut(db: D1Database, person: Person, id: string, change: SensitiveChange) {
+  const open = await openChange(db, person, change);
+  if ("problem" in open) return open;
+  if (open.kind === "owner") {
+    const { item, owner, right } = open;
+    const isCorrected = await correctOwner(db, owner, item.id, right, { seen: item.lastChange, change: id });
+    return isCorrected ? null : { problem: itemChanged };
+  }
+  const { space, candidate } = open;
+  if (open.kind === "grant") {
+    const isGranted = await grantAccess(db, space, { id: candidate.id, role: open.role });
+    return isGranted ? null : { problem: needsAdministrator(space) };
+  }
+  await revokeAccess(db, space, candidate.id);
+  return (await hasAccess(db, space, candidate.id)) ? { problem: needsAdministrator(space) } : null;
+}
+
+/** Finds the records of the change, or says why the person cannot make it now. */
+async function openChange(db: D1Database, person: Person, change: SensitiveChange): Promise<OpenChange | { problem: string }> {
+  if (change.kind === "owner") {
+    const owner = await findOwner(db, person, "items", change.item);
+    const item = owner && (await findItem(db, owner, change.item));
+    if (!item) return { problem: nothingToSee };
+    if (owner.role !== "administrator") return { problem: onlyAdministrators };
+    const right = (await listAdministeredAssociations(db, person)).find(({ id }) => id === change.owner && id !== owner.id);
+    // The same answer whether or not there is such an owner.
+    if (!right) return { problem: "Choose another association that you administer." };
+    return item.lastChange === change.version ? { kind: "owner", item, owner, right } : { problem: itemChanged };
+  }
+  const space = await findSpace(db, person, change.space);
+  if (!space) return { problem: nothingToSee };
+  if (space.role !== "administrator") return { problem: onlyAdministrators };
+  const candidate = await findCandidate(db, space, change.person);
+  if (!candidate) return { problem: nobodyHasCode };
+  if (change.kind === "grant") return { kind: "grant", space, candidate, role: change.role };
+  return candidate.role ? { kind: "revoke", space, candidate } : { problem: "This person has no access that could be revoked." };
+}
+
+const itemChanged = "Nothing was changed, because the item changed after the agent read it. The agent has to read it again.";

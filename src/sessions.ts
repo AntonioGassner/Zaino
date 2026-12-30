@@ -18,7 +18,7 @@ export async function openSession(db: D1Database, { issuer, subject, name }: Ide
     .bind(crypto.randomUUID(), issuer, subject, name)
     .first<{ id: string }>();
   const { id } = person!; // The upsert always returns a row.
-  const token = crypto.randomUUID() + crypto.randomUUID();
+  const token = newToken();
   await db.batch([
     db.prepare("INSERT INTO spaces (id, kind) VALUES (?, 'personal') ON CONFLICT DO NOTHING").bind(id),
     db.prepare("INSERT INTO access (person_id, space_id, role) VALUES (?1, ?1, 'owner') ON CONFLICT DO NOTHING").bind(id),
@@ -44,8 +44,10 @@ export async function closeSession(db: D1Database, token: string) {
   await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await hash(token)).run();
 }
 
-/** The database keeps only a hash, so reading it does not let anyone resume a session. */
-async function hash(token: string) {
+export const newToken = () => crypto.randomUUID() + crypto.randomUUID();
+
+/** The database keeps only a hash, so reading it does not let anyone resume a session or act as an agent. */
+export async function hash(token: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return new Uint8Array(digest).toHex();
 }

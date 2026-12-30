@@ -4,14 +4,23 @@ interface Frame {
   components: Map<number, string>;
 }
 
+interface Picture {
+  /** In pixels. */
+  longestSide: number;
+  /** Whether the image also carries something else, such as a comment or where it was taken. */
+  hasExtras: boolean;
+}
+
 /**
- * Whether these bytes are a JPEG image that browsers can open. It checks the structure and the tables that decoding
+ * null unless these bytes are a JPEG image that browsers can open. It checks the structure and the tables that decoding
  * needs, but not the pixels. Decoding those takes too long for a request, and browsers still show them when damaged.
  */
-export function isJpeg(bytes: Uint8Array) {
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+export function readJpeg(bytes: Uint8Array): Picture | null {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const tables = new Set<string>();
   let frame: Frame | null = null;
+  let longestSide = 0;
+  let hasExtras = false;
   let at = 2;
   while (bytes[at] === 0xff && at + 4 <= bytes.length) {
     const marker = bytes[at + 1];
@@ -19,24 +28,29 @@ export function isJpeg(bytes: Uint8Array) {
     const segment = bytes.subarray(at + 4, end);
     at = end;
     if (marker === 0xdb) {
-      if (!readQuantizationTables(segment, tables)) return false;
+      if (!readQuantizationTables(segment, tables)) return null;
     } else if (marker === 0xc4) {
-      if (!readHuffmanTables(segment, tables)) return false;
+      if (!readHuffmanTables(segment, tables)) return null;
     } else if (marker >= 0xc0 && marker <= 0xc2) {
       // Baseline, extended and progressive images. Browsers open no other kind.
       const components: Frame["components"] | null = frame ? null : readComponents(segment);
-      if (!components) return false;
+      if (!components) return null;
+      longestSide = Math.max(segment[1] * 256 + segment[2], segment[3] * 256 + segment[4]);
       frame = { isProgressive: marker === 0xc2, components };
     } else if (marker === 0xda) {
-      if (!frame || !isScanHeader(segment, frame, tables)) return false;
+      if (!frame || !isScanHeader(segment, frame, tables)) return null;
       at = endOfPixels(bytes, end);
-      if (at > end && bytes[at + 1] === 0xd9) return true;
-    } else if (marker !== 0xdd && marker !== 0xfe && marker >> 4 !== 0xe) {
-      // Neither a restart interval, a comment nor data for an application.
-      return false;
+      // Some cameras append more pictures, with their own details.
+      if (at > end && bytes[at + 1] === 0xd9) return { longestSide, hasExtras: hasExtras || at + 2 < bytes.length };
+    } else if (marker === 0xfe || marker >> 4 === 0xe) {
+      // A comment or data for an application. Only the basic header and the two kinds about colours belong to the picture.
+      hasExtras ||= ![0xe0, 0xe2, 0xee].includes(marker);
+    } else if (marker !== 0xdd) {
+      // Not a restart interval either.
+      return null;
     }
   }
-  return false;
+  return null;
 }
 
 function readQuantizationTables(segment: Uint8Array, tables: Set<string>) {

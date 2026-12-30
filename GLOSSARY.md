@@ -56,6 +56,10 @@ _Avoid_: Expedition master, owner
 A person with ongoing access to an association or a stash who helps keep its records current.
 _Avoid_: Participant, guest
 
+**Agent**:
+A program that reads and changes records through MCP as the person who connected it, within that person's access.
+_Avoid_: Bot, contributor
+
 **Lender note**:
 A record of gear someone may be willing to lend. A personal note stays private, while a note made for an association is visible within that association.
 _Avoid_: Offer, commitment

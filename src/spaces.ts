@@ -26,6 +26,12 @@ export async function listSharedSpaces(db: D1Database, person: Person) {
   return results;
 }
 
+/** Between these the person can correct who owns an item. Private inventories stay out of it, also their own. */
+export async function listAdministeredAssociations(db: D1Database, person: Person) {
+  const spaces = await listSharedSpaces(db, person);
+  return spaces.filter(({ kind, role }) => kind === "association" && role === "administrator");
+}
+
 /** null when the space does not exist or the person has no access to it. */
 export async function findSpace(db: D1Database, person: Person, id: string) {
   return db.prepare(`${accessibleSpaces} AND spaces.id = ?`).bind(person.id, id).first<Space>();
@@ -52,13 +58,33 @@ export function canManage({ role }: Space) {
   return role !== "contributor";
 }
 
-export type SharedRole = Exclude<Space["role"], "owner">;
+/** What to tell someone who can see a record but may not do this with it. */
+export const onlyAdministrators = "Only an administrator can do this. Nothing was changed.";
+
+/** What to tell everyone else, whether or not the record exists. */
+export const nothingToSee = "There is nothing here that you can see.";
+
+export const sharedRoles = ["contributor", "administrator"] as const satisfies Space["role"][];
+export type SharedRole = (typeof sharedRoles)[number];
 
 export interface Member {
   /** The identifier of the person, who gives it to administrators as their personal code. */
   id: string;
   name: string;
   role: SharedRole;
+}
+
+/** Someone whom an administrator can name by their personal code. `role` is null while they have no access. */
+export interface Candidate extends Omit<Member, "role"> {
+  role: SharedRole | null;
+}
+
+/** null when nobody has this code. */
+export async function findCandidate(db: D1Database, space: Space, id: string) {
+  return db
+    .prepare("SELECT id, name, role FROM people LEFT JOIN access ON person_id = id AND space_id = ? WHERE id = ?")
+    .bind(space.id, id)
+    .first<Candidate>();
 }
 
 export async function listMembers(db: D1Database, space: Space) {
@@ -78,6 +104,10 @@ export function readGrant(form: Record<string, unknown>): Omit<Member, "name"> |
   if (form.role !== "administrator" && form.role !== "contributor") return { problem: "Choose one of the listed roles." };
   return { id, role: form.role };
 }
+
+export const nobodyHasCode = "Nobody here has this code. Ask the person to copy it from their own page.";
+
+export const needsAdministrator = ({ name }: Space) => `${name} needs an administrator. Make someone else one first.`;
 
 /** Provisional: who may appoint a new administrator once the last one is gone is still open. */
 const anotherAdministrator = `EXISTS (SELECT 1 FROM access AS other

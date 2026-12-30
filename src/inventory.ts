@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import { describeFailure, LoggableFailure } from "./failures";
-import { isJpeg } from "./jpeg";
+import { readJpeg } from "./jpeg";
 import type { Space } from "./spaces";
 
 export const conditions = ["good", "worn", "broken", "spoiled"] as const;
@@ -73,7 +73,7 @@ async function readPhoto(field: unknown): Promise<ArrayBuffer | { problem: strin
   // Browsers send a file without a name or content when nobody chose one, which Workers read as an empty text.
   if (field === undefined || field === "") return null;
   const photo = field instanceof File && field.size <= largestPhotoBytes ? await field.arrayBuffer() : null;
-  return photo && isJpeg(new Uint8Array(photo)) ? photo : { problem: "Choose a JPEG photo of up to 10 MB." };
+  return photo && readJpeg(new Uint8Array(photo)) ? photo : { problem: "Choose a JPEG photo of up to 10 MB." };
 }
 
 function readItemDetails(owner: Space, form: Record<string, unknown>): Omit<ItemEntry, "photo"> | { problem: string } {
@@ -156,6 +156,14 @@ export async function listItems(db: D1Database, owner: Space) {
 export function availability({ condition, holder, location }: Item) {
   if (condition === "broken" || condition === "spoiled") return "Unavailable";
   return condition && holder && location ? "Available" : "Unknown";
+}
+
+/** The known weight of all pieces, and how many pieces have none recorded. */
+export function totalWeight(items: Item[]) {
+  return {
+    knownGrams: items.reduce((total, item) => total + item.count * (item.weightGrams ?? 0), 0),
+    missingWeights: items.reduce((total, item) => total + (item.weightGrams === null ? item.count : 0), 0),
+  };
 }
 
 export function withoutPhoto(items: Item[]) {

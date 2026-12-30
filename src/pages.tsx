@@ -1,19 +1,22 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
+import type { Agent } from "./agents";
 import {
   availability,
   conditions,
   heaviestGrams,
   highestCount,
   longestText,
+  totalWeight,
   withoutPhoto,
   type Condition,
   type Item,
 } from "./inventory";
 import { chosenItems, type Kit } from "./kits";
 import type { LenderNote } from "./notes";
+import type { OpenRequest } from "./requests";
 import type { Person } from "./sessions";
-import { canManage, pathOf, type Member, type SharedRole, type Space } from "./spaces";
+import { canManage, pathOf, personalSpace, sharedRoles, type Member, type SharedRole, type Space } from "./spaces";
 
 /** `personId` is whose page this is, or empty when nobody is signed in. Leave it out if the page doesn't tell. */
 function Page({ title, personId, children }: { title: string; personId?: string; children: Child }) {
@@ -82,11 +85,12 @@ export function InventoryPage({ person, owner, items }: { person: Person; owner:
     <Page title={isOwn ? "Inventory" : owner.name} personId={person.id}>
       {!isOwn && <SpacesLink />}
       <h1>{isOwn ? `${owner.name}'s inventory` : owner.name}</h1>
-      {items.length === 0 ? <p>No items yet</p> : <p>{totalWeight(items)}</p>}
+      {items.length === 0 ? <p>No items yet</p> : <p>{weights(items)}</p>}
       <nav>
         <a href={`${pathOf(owner)}/kits`}>Kits</a>
         <a href={`${pathOf(owner)}/notes`}>Lender notes</a>
         {isOwn && <a href="/spaces">Associations and stashes</a>}
+        {isOwn && <a href="/agents">Agents</a>}
         {owner.role === "administrator" && <a href={`${pathOf(owner)}/access`}>Access</a>}
         {missingPhotos > 0 && <a href={`${pathOf(owner)}/items/without-photo`}>Without a photo ({missingPhotos})</a>}
       </nav>
@@ -186,7 +190,7 @@ export function AccessPage(props: {
         <label>
           Role
           <select name="role">
-            {(["contributor", "administrator"] as const).map((role) => (
+            {sharedRoles.map((role) => (
               <option value={role} selected={typed?.role === role}>
                 {roleNames[role]}
               </option>
@@ -195,6 +199,116 @@ export function AccessPage(props: {
         </label>
         <button>Give access</button>
       </form>
+    </Page>
+  );
+}
+
+export function AgentsPage(props: { person: Person; agents: Agent[]; requests: OpenRequest[]; problem?: string }) {
+  const { person, agents, requests, problem } = props;
+  return (
+    <Page title="Agents" personId={person.id}>
+      <InventoryLink />
+      <h1>Agents</h1>
+      <p>An agent is a program that reads and changes in Zaino what you can, through MCP.</p>
+      {problem && <p role="alert">{problem}</p>}
+      {requests.length > 0 && (
+        <>
+          <h2>Waiting for you</h2>
+          <p>Confirm only what you want. Nothing changes until then.</p>
+          <ul class="items">
+            {requests.map((request) => (
+              <li>
+                <RequestSummary request={request} />
+                <form method="post" action={`/agents/requests/${request.id}/confirm`}>
+                  <button>Confirm</button>
+                </form>
+                <form method="post" action={`/agents/requests/${request.id}/refuse`}>
+                  <button class="quiet">Refuse</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+          <h2>Connected agents</h2>
+        </>
+      )}
+      {agents.length === 0 && <p>No agent is connected</p>}
+      <ul class="items">
+        {agents.map(({ id, name, expiresAt }) => (
+          <li>
+            {name}
+            <small>
+              Works until <Day seconds={expiresAt} />
+            </small>
+            <form method="post" action={`/agents/${id}/disconnect`}>
+              <button class="quiet">Disconnect {name}</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+      <h2>Connect an agent</h2>
+      <form method="post" action="/agents" autocomplete="off">
+        <NewRecordFields owner={personalSpace(person)} />
+        <NameField value="" />
+        <button>Connect</button>
+      </form>
+    </Page>
+  );
+}
+
+function RequestSummary({ request }: { request: OpenRequest }) {
+  const agent = <b>{request.agent}</b>;
+  if (request.kind === "owner") {
+    const { item, owner, right } = request;
+    return (
+      <>
+        {agent} asks to correct the owner of <b>{item.name}</b> from <b>{owner.name}</b> to <b>{right.name}</b>
+        <small>{setsApart(item)}</small>
+        <a href={`/items/${item.id}`}>See this item</a>
+      </>
+    );
+  }
+  const { space, candidate } = request;
+  return (
+    <>
+      {request.kind === "grant" ? (
+        <>
+          {agent} asks to give <b>{candidate.name}</b> access to <b>{space.name}</b>
+          <small>As {roleNames[request.role]}</small>
+        </>
+      ) : (
+        <>
+          {agent} asks to revoke <b>{candidate.name}</b>'s access to <b>{space.name}</b>
+        </>
+      )}
+      <small>Now: {candidate.role ? roleNames[candidate.role] : "No access"}</small>
+      <small>
+        Personal code <code>{candidate.id}</code>
+      </small>
+    </>
+  );
+}
+
+export function AgentKeyPage({ person, name, address, agentKey }: { person: Person; name: string; address: string; agentKey: string }) {
+  return (
+    <Page title={`Connect ${name}`} personId={person.id}>
+      <InventoryLink>
+        <a href="/agents">Agents</a>
+      </InventoryLink>
+      <h1>Connect {name}</h1>
+      <p>
+        Give the agent this address and this key, which it sends as a bearer token. Whoever has the key can read and change
+        what you can. Zaino shows it only now.
+      </p>
+      <dl>
+        <dt>Address</dt>
+        <dd>
+          <code>{address}</code>
+        </dd>
+        <dt>Key</dt>
+        <dd>
+          <code>{agentKey}</code>
+        </dd>
+      </dl>
     </Page>
   );
 }
@@ -443,7 +557,7 @@ export function KitPage(props: {
       <KitsLink owner={owner} />
       <h1>{kit.name}</h1>
       {problem && <p role="alert">{problem}</p>}
-      {packed.length === 0 ? <p>Nothing in this kit yet</p> : <p>{totalWeight(packed)}</p>}
+      {packed.length === 0 ? <p>Nothing in this kit yet</p> : <p>{weights(packed)}</p>}
       <ItemList items={packed} />
       {canManage(owner) && (
         <>
@@ -756,8 +870,7 @@ function weight({ count, weightGrams }: Item) {
   return weightGrams === null ? "Unknown weight" : `${count * weightGrams} g`;
 }
 
-function totalWeight(items: Item[]) {
-  const known = items.reduce((total, item) => total + item.count * (item.weightGrams ?? 0), 0);
-  const missing = items.reduce((total, item) => total + (item.weightGrams === null ? item.count : 0), 0);
-  return `${known} g known, ${missing} ${missing === 1 ? "weight" : "weights"} missing`;
+function weights(items: Item[]) {
+  const { knownGrams, missingWeights } = totalWeight(items);
+  return `${knownGrams} g known, ${missingWeights} ${missingWeights === 1 ? "weight" : "weights"} missing`;
 }

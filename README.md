@@ -35,6 +35,19 @@ The administrators then open it in the app and use **Access** to add contributor
 
 What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. Only administrators change anything else.
 
+### Connect an agent
+
+An agent is an MCP client on your computer that reads and changes the same records as you, with the same limits.
+
+1. Open **Agents** from your inventory, name the agent and press **Connect**. Zaino shows its address, such as `http://localhost:8787/mcp`, and its key once.
+2. Give both to a client that supports Streamable HTTP. It sends the key in the header `Authorization: Bearer <key>`.
+
+The key works for 30 days, or until you press **Disconnect**. Whoever has it can act as you, so keep it out of shared files. It opens no page of the app.
+
+An agent can only ask to give or revoke access and to correct an owner. You confirm or refuse each request under **Agents**. A confirmation counts once, for the change that is shown, and only if you may still make it. Which changes need one is provisional.
+
+Photos from agents must be JPEG images of at most 1280 pixels with nothing but the picture, because no browser removes the place where they were taken.
+
 ### Settings
 
 `wrangler.jsonc` holds the `DB` database binding, the `PHOTOS` bucket binding and the defaults. `.dev.vars` overrides them on your computer. `wrangler.env` turns off Wrangler's own database explorer and request tracing, which would bypass sign-in. Wrangler also serves local bucket objects without sign-in to anyone who knows their key, and has no setting to stop that. Zaino therefore gives each photo a random key and never sends it to a browser.

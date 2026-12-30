@@ -1,0 +1,373 @@
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import type { Env } from "./env";
+import { describeFailure } from "./failures";
+import {
+  addItem,
+  availability,
+  changeCondition,
+  conditions,
+  confirmSighting,
+  editItem,
+  findItem,
+  heaviestGrams,
+  highestCount,
+  listItems,
+  longestText,
+  openPhoto,
+  splitItem,
+  totalWeight,
+  type Item,
+  type ItemEntry,
+} from "./inventory";
+import { readJpeg } from "./jpeg";
+import { addKit, editKit, findKit, listKits, readKitEntry } from "./kits";
+import { addNote, editNote, findNote, listNotes, readNoteEntry, type LenderNote } from "./notes";
+import { requestChange, type SensitiveChange } from "./requests";
+import type { Person } from "./sessions";
+import {
+  canManage,
+  findOwner,
+  findSpace,
+  listMembers,
+  listSharedSpaces,
+  nothingToSee,
+  onlyAdministrators,
+  personalSpace,
+  sharedRoles,
+  type OwnedTable,
+  type Space,
+} from "./spaces";
+
+/** Answers a tool call with the reason why nothing was read or changed. */
+class Refused extends Error {}
+
+/** The longest side in pixels that public/photo.js leaves, so that photos from agents are as light as those from phones. */
+const longestPhotoSide = 1280;
+
+const fact = z.string().trim().min(1).max(longestText).nullable();
+const condition = z.enum(conditions).nullable().describe("null when it is unknown");
+const distinction = fact.describe("What sets the pieces apart from similar gear, such as '60 m, dynamic'");
+const itemFields = {
+  name: z.string().trim().min(1).max(longestText),
+  count: z.int().min(1).max(highestCount).describe("How many identical pieces the item stands for"),
+  weightGrams: z.int().min(1).max(heaviestGrams).nullable().describe("The weight of one piece. null when it is unknown, never 0."),
+  distinction,
+  condition,
+  heldByOwner: z.boolean().describe("Whether the owner has the item. Only for the person's own items. false when it is unknown."),
+  location: fact.describe("Where the item is. null when it is unknown."),
+};
+const kitItems = z.array(z.string()).describe("The identifiers of all the items in the kit, each once");
+const version = z.string().describe("The version of the record that you read last. An older one changes nothing.");
+
+/** Answers one MCP request from an agent, which can do in Zaino what its person can and nothing else. */
+export function serveAgent(request: Request, env: Env, person: Person, agentId: string) {
+  const confirmAt = new URL("/agents", request.url);
+  const onerror = (error: Error) => console.error(describeFailure(error));
+  return createMcpHandler(() => createServer(env, person, agentId, confirmAt), { onerror }).fetch(request);
+}
+
+/** `confirmAt` is the page where the person answers the agent's requests. */
+function createServer(env: Env, person: Person, agentId: string, confirmAt: URL) {
+  const { DB: db } = env;
+  const server = new McpServer({ name: "zaino", version: "1.0.0" }, { instructions });
+
+  /** The agent has to send exactly the `fields`, so a misspelled one is reported and not ignored. */
+  function addTool<Fields extends z.ZodRawShape>(
+    name: string,
+    description: string,
+    fields: Fields,
+    run: (input: z.output<z.ZodObject<Fields, z.core.$strict>>) => Promise<unknown>,
+  ) {
+    server.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (input) => {
+      try {
+        const answer = await run(input);
+        if (answer instanceof ArrayBuffer) {
+          return { content: [{ type: "image", mimeType: "image/jpeg", data: new Uint8Array(answer).toBase64() }] };
+        }
+        return { content: [{ type: "text", text: JSON.stringify(answer) }] };
+      } catch (error) {
+        if (error instanceof Refused) throw error;
+        console.error(describeFailure(error as Error));
+        // The message can quote what the agent sent.
+        throw new Refused("Something went wrong. Read the record again before you retry.");
+      }
+    });
+  }
+
+  /** The inventory that the record belongs to. */
+  const ownerOf = async (table: OwnedTable, id: string) => (await findOwner(db, person, table, id)) ?? refuse(nothingToSee);
+
+  async function openInventory(id: string) {
+    const space = await findSpace(db, person, id);
+    return !space || space.kind === "stash" ? refuse(nothingToSee) : space;
+  }
+
+  async function readItem(owner: Space, id: string) {
+    return describeItem(owner, (await findItem(db, owner, id)) ?? refuse(nothingToSee));
+  }
+
+  /** Changes these facts of the item and keeps the others. */
+  async function updateItem(id: string, version: string, changes: Partial<ItemEntry>) {
+    const owner = toManage(await ownerOf("items", id));
+    const item = await findItem(db, owner, id);
+    if (item?.lastChange !== version) refuse(changedSince("item"));
+    const entry = { ...item, heldByOwner: item.holder !== null, photo: null, ...changes };
+    refuseHolder(owner, entry);
+    if (!(await editItem(env, owner, id, entry, changeOf(version)))) refuse(changedSince("item"));
+    return readItem(owner, id);
+  }
+
+  async function readKit(owner: Space, id: string) {
+    const kit = (await findKit(db, owner, id))!; // Nothing removes kits.
+    const packed = (await listItems(db, owner)).filter((item) => kit.itemIds.includes(item.id));
+    return { id, owner: owner.name, name: kit.name, version: kit.lastChange, ...describeItems(owner, packed) };
+  }
+
+  async function readNote(owner: Space, id: string) {
+    return describeNote((await findNote(db, owner, id))!); // Nothing removes notes.
+  }
+
+  async function askFor(change: SensitiveChange) {
+    const refusal = await requestChange(db, person, agentId, change);
+    if (refusal) refuse(refusal.problem);
+    return `Nothing has changed yet. ${person.name} has to confirm this at ${confirmAt} first.`;
+  }
+
+  addTool(
+    "list_spaces",
+    "Lists the person's own inventory and the associations and stashes that they can access, with their role in each.",
+    {},
+    async () => [personalSpace(person), ...(await listSharedSpaces(db, person))],
+  );
+
+  addTool(
+    "list_items",
+    "Lists every item in a personal or an association's inventory, with the total of the known weights and how many are missing.",
+    { space: z.string() },
+    async ({ space }) => {
+      const owner = await openInventory(space);
+      return describeItems(owner, await listItems(db, owner));
+    },
+  );
+
+  addTool("read_item", "Reads one item.", { item: z.string() }, async ({ item }) => readItem(await ownerOf("items", item), item));
+
+  addTool("read_photo", "Shows the photo of an item.", { item: z.string() }, async ({ item }) => {
+    const photo = await openPhoto(env, await ownerOf("items", item), item);
+    return photo ? photo.arrayBuffer() : refuse("This item has no photo.");
+  });
+
+  addTool(
+    "add_item",
+    "Adds an item to an inventory. Calling it twice adds two. What you leave out is recorded as unknown, and count as 1.",
+    { space: z.string(), ...z.object(itemFields).partial().shape, name: itemFields.name },
+    async ({ space, ...facts }) => {
+      const owner = toManage(await openInventory(space));
+      const unknown = { count: 1, weightGrams: null, distinction: null, condition: null, heldByOwner: false, location: null };
+      const entry = { ...unknown, photo: null, ...facts };
+      refuseHolder(owner, entry);
+      const id = crypto.randomUUID();
+      await addItem(env, owner, id, entry);
+      return readItem(owner, id);
+    },
+  );
+
+  addTool(
+    "update_item",
+    "Changes facts about an item. What you leave out stays as it is.",
+    { item: z.string(), version, ...z.object(itemFields).partial().shape },
+    async ({ item, version, ...changes }) => updateItem(item, version, changes),
+  );
+
+  addTool(
+    "set_photo",
+    "Gives an item a photo. It replaces the current one, which cannot be brought back.",
+    {
+      item: z.string(),
+      version,
+      jpeg: z.base64().describe(`A JPEG image of at most ${longestPhotoSide} pixels on its longest side, without details such as Exif`),
+    },
+    async ({ item, version, jpeg }) => {
+      const photo = Uint8Array.fromBase64(jpeg);
+      const picture = readJpeg(photo);
+      if (!picture) refuse("Send a JPEG photo.");
+      if (picture.longestSide > longestPhotoSide || picture.hasExtras) {
+        refuse(
+          `Reduce the photo to at most ${longestPhotoSide} pixels on its longest side and remove everything but the picture, such as where it was taken.`,
+        );
+      }
+      return updateItem(item, version, { photo: photo.buffer });
+    },
+  );
+
+  addTool(
+    "change_condition",
+    "Changes the condition of all pieces of an item, and nothing else about it.",
+    { item: z.string(), version, condition },
+    async ({ item, version, condition }) => {
+      const owner = await ownerOf("items", item);
+      if (!(await changeCondition(db, owner, item, condition, changeOf(version)))) refuse(changedSince("item"));
+      return readItem(owner, item);
+    },
+  );
+
+  addTool(
+    "confirm_sighting",
+    "Records that someone has just seen the item and that its details are right. Use it only when the person says so.",
+    { item: z.string(), version },
+    async ({ item, version }) => {
+      const owner = await ownerOf("items", item);
+      if (!(await confirmSighting(db, owner, item, version))) refuse(changedSince("item"));
+      return readItem(owner, item);
+    },
+  );
+
+  addTool(
+    "split_item",
+    "Makes some of an item's pieces an item of their own, in the same kits, for example when one of them is worn.",
+    { item: z.string(), version, pieces: itemFields.count, distinction: distinction.optional(), condition: condition.optional() },
+    async ({ item, version, pieces, ...difference }) => {
+      const owner = toManage(await ownerOf("items", item));
+      const whole = (await findItem(db, owner, item)) ?? refuse(nothingToSee);
+      const newId = crypto.randomUUID();
+      await splitItem(env, owner, item, { ...whole, ...difference, newId, pieces, seen: version });
+      const split = await findItem(db, owner, newId);
+      if (!split) refuse("Nothing was split. Either the item changed after you read it, or no piece would have stayed. Read it again.");
+      return describeItem(owner, split);
+    },
+  );
+
+  addTool("list_kits", "Lists the kits of an inventory.", { space: z.string() }, async ({ space }) =>
+    listKits(db, await openInventory(space)),
+  );
+
+  addTool("read_kit", "Reads a kit with the items in it.", { kit: z.string() }, async ({ kit }) =>
+    readKit(await ownerOf("kits", kit), kit),
+  );
+
+  addTool(
+    "add_kit",
+    "Makes a kit of items that are already in the same inventory. An item can be in several kits. Calling it twice makes two.",
+    { space: z.string(), name: z.string(), items: kitItems },
+    async ({ space, name, items }) => {
+      const owner = toManage(await openInventory(space));
+      const id = crypto.randomUUID();
+      await addKit(db, owner, id, usable(readKitEntry({ name, "items[]": items }, await listItems(db, owner))));
+      return readKit(owner, id);
+    },
+  );
+
+  addTool(
+    "update_kit",
+    "Changes the name of a kit and what is in it. The items themselves stay in the inventory.",
+    { kit: z.string(), version, name: z.string(), items: kitItems },
+    async ({ kit, version, name, items }) => {
+      const owner = toManage(await ownerOf("kits", kit));
+      const entry = usable(readKitEntry({ name, "items[]": items }, await listItems(db, owner)));
+      if (!(await editKit(db, owner, kit, entry, changeOf(version)))) refuse(changedSince("kit"));
+      return readKit(owner, kit);
+    },
+  );
+
+  addTool(
+    "list_notes",
+    "Lists the lender notes of a person or an association. They say whom to ask for gear, which nobody has promised.",
+    { space: z.string() },
+    async ({ space }) => (await listNotes(db, await openInventory(space))).map(describeNote),
+  );
+
+  const noteFields = { lender: z.string().describe("Whom to ask"), gear: z.string().describe("What they may lend") };
+
+  addTool(
+    "add_note",
+    "Adds a lender note. Everyone with access to an association can read its notes. Calling it twice adds two.",
+    { space: z.string(), ...noteFields },
+    async ({ space, ...note }) => {
+      const owner = toManage(await openInventory(space));
+      const id = crypto.randomUUID();
+      await addNote(db, owner, id, usable(readNoteEntry(note)));
+      return readNote(owner, id);
+    },
+  );
+
+  addTool("update_note", "Changes a lender note.", { note: z.string(), version, ...noteFields }, async ({ note, version, ...changes }) => {
+    const owner = toManage(await ownerOf("lender_notes", note));
+    if (!(await editNote(db, owner, note, usable(readNoteEntry(changes)), changeOf(version)))) refuse(changedSince("note"));
+    return readNote(owner, note);
+  });
+
+  addTool(
+    "list_members",
+    "Lists who has access to an association or a stash. Only for its administrators.",
+    { space: z.string() },
+    async ({ space }) => {
+      const opened = (await findSpace(db, person, space)) ?? refuse(nothingToSee);
+      return opened.role === "administrator" ? listMembers(db, opened) : refuse(onlyAdministrators);
+    },
+  );
+
+  const personalCode = z.string().trim().describe("The personal code that the other person sees in Zaino");
+
+  addTool(
+    "grant_access",
+    "Asks the person to confirm that someone gets this role in an association or a stash, also when they have another one now.",
+    { space: z.string(), person: personalCode, role: z.enum(sharedRoles) },
+    async (grant) => askFor({ kind: "grant", ...grant }),
+  );
+
+  addTool(
+    "revoke_access",
+    "Asks the person to confirm that someone loses their access to an association or a stash.",
+    { space: z.string(), person: personalCode },
+    async (revocation) => askFor({ kind: "revoke", ...revocation }),
+  );
+
+  addTool(
+    "correct_owner",
+    "Asks the person to confirm that an item recorded under one association belongs to another one that they administer too.",
+    { item: z.string(), version, owner: z.string().describe("The identifier of the right association") },
+    async (correction) => askFor({ kind: "owner", ...correction }),
+  );
+
+  return server;
+}
+
+const instructions = `Zaino records the gear of people and associations. You act for one person and can do what they can.
+Every record has a version. Send the one you read last when you change the record.
+Only the person can confirm changes of access and of an item's owner, in Zaino itself. Tell them where, and read the record again to see whether they did.`;
+
+function refuse(reason: string): never {
+  throw new Refused(reason);
+}
+
+const toManage = (space: Space) => (canManage(space) ? space : refuse(onlyAdministrators));
+
+function refuseHolder(owner: Space, { heldByOwner }: Pick<ItemEntry, "heldByOwner">) {
+  if (heldByOwner && owner.kind !== "personal") refuse("Only a person can have an item, so leave heldByOwner false here.");
+}
+
+const usable = <Entry extends object>(entry: Entry | { problem: string }) => ("problem" in entry ? refuse(entry.problem) : entry);
+
+const changeOf = (version: string) => ({ seen: version, change: crypto.randomUUID() });
+
+const changedSince = (record: "item" | "kit" | "note") => `Nothing was saved, because the ${record} changed after you read it. Read it again.`;
+
+function describeItems(owner: Space, items: Item[]) {
+  return { ...totalWeight(items), items: items.map((item) => describeItem(owner, item)) };
+}
+
+/** What an agent sees of an item. The key of its photo stays on the server. */
+function describeItem(owner: Space, item: Item) {
+  const { photoKey, lastCheckedAt, lastChange, ...facts } = item;
+  return {
+    ...facts,
+    owner: owner.name,
+    availability: availability(item),
+    lastChecked: lastCheckedAt && new Date(lastCheckedAt * 1000).toISOString(),
+    hasPhoto: photoKey !== null,
+    version: lastChange,
+  };
+}
+
+const describeNote = ({ lastChange, ...note }: LenderNote) => ({ ...note, version: lastChange });

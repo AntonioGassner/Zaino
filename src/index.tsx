@@ -1,9 +1,11 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { bearerAuth } from "hono/bearer-auth";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
+import { connectAgent, disconnectAgent, findAgent, listAgents } from "./agents";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
@@ -17,17 +19,22 @@ import {
   isChange,
   isNewId,
   listItems,
+  longestText,
   openPhoto,
   readCondition,
   readItemEntry,
   readSplitEntry,
+  readText,
   splitItem,
   withoutPhoto,
 } from "./inventory";
 import { addKit, editKit, findKit, listKits, readKitEntry } from "./kits";
+import { serveAgent } from "./mcp";
 import { addNote, editNote, findNote, listNotes, readNoteEntry } from "./notes";
 import {
   AccessPage,
+  AgentKeyPage,
+  AgentsPage,
   InventoryPage,
   ItemPage,
   KitPage,
@@ -43,6 +50,7 @@ import {
   WelcomePage,
   WithoutPhotoPage,
 } from "./pages";
+import { listRequests, takeRequest } from "./requests";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
 import {
   canManage,
@@ -50,8 +58,13 @@ import {
   findSpace,
   grantAccess,
   hasAccess,
+  listAdministeredAssociations,
   listMembers,
   listSharedSpaces,
+  needsAdministrator,
+  nobodyHasCode,
+  nothingToSee,
+  onlyAdministrators,
   pathOf,
   personalSpace,
   readGrant,
@@ -62,7 +75,7 @@ import {
 
 const cookie = { prefix: "host", path: "/", secure: true, httpOnly: true, sameSite: "Lax" } satisfies CookieOptions;
 
-type App = { Bindings: Env; Variables: { person: Person; space: Space; newId: string } };
+type App = { Bindings: Env; Variables: { person: Person; space: Space; newId: string; agentId: string } };
 
 const app = new Hono<App>();
 
@@ -106,6 +119,7 @@ app.use("/items/*", requirePerson);
 app.use("/kits/*", requirePerson);
 app.use("/notes/*", requirePerson);
 app.use("/spaces/*", requirePerson);
+app.use("/agents/*", requirePerson);
 
 /** Opens the space that `find` returns, if the person has access to one. */
 function openWith(find: (c: Context<App>) => Promise<Space | null>): MiddlewareHandler<App> {
@@ -196,7 +210,7 @@ app.post("/items/:id/condition", openOwnerOf("items"), async (c) => {
 app.post("/items/:id/owner", openOwnerOf("items"), requireAdministrator, async (c) => {
   const id = c.req.param("id");
   const form = await c.req.parseBody();
-  const right = (await administeredAssociations(c)).find((association) => association.id === form.owner);
+  const right = (await listAdministeredAssociations(c.env.DB, c.var.person)).find((association) => association.id === form.owner);
   // The same answer whether or not there is such an owner.
   if (!right) return showItem(c, 400, "Choose an association that you administer.");
   if (isChange(form) && (await correctOwner(c.env.DB, c.var.space, id, right, form))) return c.redirect(`/items/${id}`, 303);
@@ -331,7 +345,7 @@ app.post("/spaces/:space/access", async (c) => {
     return c.redirect(grant.id === person.id ? pathOf(space) : `${pathOf(space)}/access`, 303);
   }
   if (await hasAccess(c.env.DB, space, grant.id)) return showAccess(c, 409, needsAdministrator(space));
-  return showAccess(c, 400, "Nobody here has this code. Ask the person to copy it from their own page.", form);
+  return showAccess(c, 400, nobodyHasCode, form);
 });
 
 app.post("/spaces/:space/access/revoke", async (c) => {
@@ -341,6 +355,50 @@ app.post("/spaces/:space/access/revoke", async (c) => {
   if (await hasAccess(c.env.DB, space, id)) return showAccess(c, 409, needsAdministrator(space));
   return c.redirect(id === person.id ? "/spaces" : `${pathOf(space)}/access`, 303);
 });
+
+app.get("/agents", (c) => showAgents(c));
+
+app.post("/agents", openNewOwner, async (c) => {
+  const { person, newId } = c.var;
+  const form = await c.req.parseBody();
+  const name = readText(form.name);
+  if (!name) return showAgents(c, 400, `Give the agent a name of up to ${longestText} characters.`);
+  const key = await connectAgent(c.env.DB, person, newId, name);
+  if (!key) {
+    const problem = "This agent is already connected, and its key is shown only once. If you lost it, disconnect the agent and connect it again.";
+    return showAgents(c, 409, problem);
+  }
+  return c.html(<AgentKeyPage person={person} name={name} address={new URL("/mcp", c.req.url).href} agentKey={key} />);
+});
+
+app.post("/agents/:id/disconnect", async (c) => {
+  await disconnectAgent(c.env.DB, c.var.person, c.req.param("id"));
+  return c.redirect("/agents", 303);
+});
+
+app.post("/agents/requests/:id/confirm", async (c) => {
+  const request = await takeRequest(c.env.DB, c.var.person, c.req.param("id"));
+  if (!request) return showAgents(c, 409, noSuchRequest);
+  const refusal = await request.carryOut();
+  return refusal ? showAgents(c, 409, refusal.problem) : c.redirect("/agents", 303);
+});
+
+app.post("/agents/requests/:id/refuse", async (c) => {
+  const request = await takeRequest(c.env.DB, c.var.person, c.req.param("id"));
+  return request ? c.redirect("/agents", 303) : showAgents(c, 409, noSuchRequest);
+});
+
+const requireAgent = bearerAuth<App>({
+  verifyToken: async (key, c) => {
+    const agent = await findAgent(c.env.DB, key);
+    if (!agent) return false;
+    c.set("person", agent.person);
+    c.set("agentId", agent.agentId);
+    return true;
+  },
+});
+
+app.all("/mcp", requireAgent, (c) => serveAgent(c.req.raw, c.env, c.var.person, c.var.agentId));
 
 app.get("/auth/sign-in", async (c) => {
   const { destination, pending } = await startSignIn(c.env, new URL("/auth/callback", c.req.url));
@@ -370,7 +428,7 @@ app.onError((error, c) => {
   return c.html(<MessagePage title="Something went wrong" text="Go back and try again." />, 500);
 });
 
-app.notFound((c) => c.html(<MessagePage title="Not found" text="There is nothing here that you can see." />, 404));
+app.notFound((c) => c.html(<MessagePage title="Not found" text={nothingToSee} />, 404));
 
 const changedSince = (record: "item" | "kit" | "note") =>
   `Nothing was saved, because the ${record} changed after you opened this page. You see it as it is now. Make your change again.`;
@@ -381,25 +439,26 @@ async function findSpaceInPath(c: Context<App>) {
   return id ? findSpace(c.env.DB, c.var.person, id) : personalSpace(c.var.person);
 }
 
-/** Between these the person can correct who owns an item. Private inventories stay out of it, also their own. */
-async function administeredAssociations(c: Context<App>) {
-  const spaces = await listSharedSpaces(c.env.DB, c.var.person);
-  return spaces.filter(({ kind, role }) => kind === "association" && role === "administrator");
-}
-
 /** Shows the item in the path as it is now. */
 async function showItem(c: Context<App>, status: 200 | 400 | 409 = 200, problem?: string, typed?: Record<string, unknown>) {
   const { person, space } = c.var;
   const item = await findItem(c.env.DB, space, c.req.param("id")!);
   if (!item) return c.notFound();
-  const others = space.role === "administrator" ? (await administeredAssociations(c)).filter(({ id }) => id !== space.id) : [];
+  const administered = space.role === "administrator" ? await listAdministeredAssociations(c.env.DB, person) : [];
+  const others = administered.filter(({ id }) => id !== space.id);
   return c.html(
     <ItemPage person={person} owner={space} otherOwners={others} item={item} typed={typed} problem={problem} />,
     status,
   );
 }
 
-const needsAdministrator = ({ name }: Space) => `${name} needs an administrator. Make someone else one first.`;
+const noSuchRequest = "This request is no longer open. If you have just confirmed it, look at the record to see the change.";
+
+async function showAgents(c: Context<App>, status: 200 | 400 | 409 = 200, problem?: string) {
+  const { person } = c.var;
+  const [agents, requests] = await Promise.all([listAgents(c.env.DB, person), listRequests(c.env.DB, person)]);
+  return c.html(<AgentsPage person={person} agents={agents} requests={requests} problem={problem} />, status);
+}
 
 async function showAccess(c: Context<App>, status: 200 | 400 | 409 = 200, problem?: string, typed?: Record<string, unknown>) {
   const { person, space } = c.var;
@@ -407,9 +466,8 @@ async function showAccess(c: Context<App>, status: 200 | 400 | 409 = 200, proble
   return c.html(<AccessPage person={person} space={space} members={members} typed={typed} problem={problem} />, status);
 }
 
-/** For people who can see a record but may not do this with it. Everyone else is told that it does not exist. */
 function refuse(c: Context<App>) {
-  return c.html(<MessagePage title="Not allowed" text="Only an administrator can do this. Nothing was changed." />, 403);
+  return c.html(<MessagePage title="Not allowed" text={onlyAdministrators} />, 403);
 }
 
 async function endSession(c: Context<App>) {
