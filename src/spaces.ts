@@ -123,6 +123,9 @@ function endRequests(db: D1Database, space: Space, personId: string) {
     .bind(space.id, personId);
 }
 
+/** Whether the person ?2 does not administer the space ?1. */
+const isNoAdministrator = "NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')";
+
 /**
  * Ends what someone who does not administer the space has let others deposit of its gear, or of what they took from it, so
  * that it does not come back with their access. Runs after a change of their access.
@@ -131,7 +134,7 @@ function endPermissions(db: D1Database, space: Space, personId: string) {
   return db
     .prepare(
       `DELETE FROM deposit_permissions
-       WHERE giver_id = ?2 AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')
+       WHERE giver_id = ?2 AND ${isNoAdministrator}
          AND (item_id IN (SELECT id FROM items WHERE owner_id = ?1)
            OR loan_id IN (SELECT withdrawals.id FROM withdrawals JOIN deposits ON deposits.id = deposit_id WHERE stash_id = ?1))`,
     )
@@ -143,13 +146,7 @@ function endPermissions(db: D1Database, space: Space, personId: string) {
  * Runs after a change of their access.
  */
 function endImports(db: D1Database, space: Space, personId: string) {
-  return db
-    .prepare(
-      `DELETE FROM imports
-       WHERE person_id = ?2 AND space_id = ?1
-         AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')`,
-    )
-    .bind(space.id, personId);
+  return db.prepare(`DELETE FROM imports WHERE person_id = ?2 AND space_id = ?1 AND ${isNoAdministrator}`).bind(space.id, personId);
 }
 
 /** Provisional: who may appoint a new administrator once the last one is gone is still open. */
