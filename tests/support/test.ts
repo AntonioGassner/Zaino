@@ -293,3 +293,18 @@ export async function withdrawDirectly(taker: APIRequestContext, deposit: string
   expect(taken.status()).toBe(200);
   return `/loans/${opened.id}`;
 }
+
+/** Uploads the list with direct requests and returns the answer, which is the preview unless the list was refused. */
+export async function upload(person: APIRequestContext, inventory: string, list: string | Buffer) {
+  const file = { name: "list.csv", mimeType: "text/csv", buffer: Buffer.from(list) };
+  return person.post("/imports", { multipart: { ...(await openForm(person, `${inventory}/imports/new`)), list: file } });
+}
+
+/** Imports the list with direct requests as it is, without a choice, and returns what its preview showed. */
+export async function importDirectly(person: APIRequestContext, inventory: string, list: string) {
+  const preview = await upload(person, inventory, list);
+  const shown = await preview.text();
+  const applied = await person.post(new URL(preview.url()).pathname, { form: hiddenFields(shown) });
+  expect(applied.status()).toBe(200);
+  return shown;
+}

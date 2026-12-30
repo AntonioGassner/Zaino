@@ -107,6 +107,40 @@ An agent can only ask to import a list, to give or revoke access and to correct 
 
 Photos from agents must be JPEG images of at most 1280 pixels with nothing but the picture, because no browser removes the place where they were taken.
 
+### Save a PC backup and restore it
+
+A PC backup is one encrypted file with the records, photos and access of everyone. Only someone at the computer that runs Zaino can save or restore one, with the commands below. No page of the app and no agent can do it, whatever someone's role is.
+
+1. Make the two keys once with `npm run backup:keys -- ../zaino-save.key ../zaino-unlock.key`. Keep the unlock key somewhere else, such as on a USB stick in a drawer, and never beside the backups. Without it no backup can be opened, and nobody can replace it.
+2. Save a backup with `npm run backup:save -- ../zaino-save.key ../zaino-2026-03-05.backup`. The app can keep running. The command never replaces a file.
+3. Try each backup in an empty copy, which leaves your own records alone:
+
+```sh
+npm run db:init -- --persist-to ../zaino-copy
+npm run backup:restore -- --persist-to ../zaino-copy ../zaino-unlock.key ../zaino-2026-03-05.backup
+npm run dev -- --persist-to ../zaino-copy --port 8789
+```
+
+Open <http://localhost:8789> and sign in as before. The copy needs the same identity provider, but nothing else of the original. Delete its directory when you are done, because it holds everything unencrypted.
+
+After losing the original, leave out `--persist-to` and restore into the empty database of a new checkout, before anyone signs in there. A backup only fits the version of Zaino that saved it. For an older one, check that version out, restore, then update Zaino and run `npm run db:init` again.
+
+**What comes back.** Everything as it was when the backup was saved, including who can open what. Someone whose access was revoked after that has it again, so revoke it again before you let people in. Sign-ins, agents with their keys and requests, and open import previews are not in a backup. Everyone signs in again and connects their agents again.
+
+**What can go wrong.** A damaged or incomplete backup, the wrong key, or a copy that already has records restores nothing. If a restore is interrupted by a power cut, delete that copy and start again with an empty one.
+
+**Whom you have to trust.**
+
+| Who has | Can do | Cannot do |
+|---|---|---|
+| the backup file | nothing with it | read or change it unnoticed |
+| the save key, at the computer that runs Zaino | save backups, and so decide what is in them | open or restore any backup |
+| the unlock key and a backup | restore it, and so read all of it outside the app | open anyone's inventory by signing in to the app |
+
+Neither key signs anyone in or widens what they see there. The encryption protects the file and not the computer. Whoever can read `.wrangler/state` there, or in a restored copy, can read all records and photos without a key. Give the unlock key only to someone whom everyone trusts with that.
+
+Who may hold these keys, this way of protecting the file, and how long backups are kept are provisional and still [open questions](docs/requirements.md#open-questions). Zaino deletes no backup by itself.
+
 ### Settings
 
 `wrangler.jsonc` holds the `DB` database binding, the `PHOTOS` bucket binding and the defaults. `.dev.vars` overrides them on your computer. `wrangler.env` turns off Wrangler's own database explorer and request tracing, which would bypass sign-in. Wrangler also serves local bucket objects without sign-in to anyone who knows their key, and has no setting to stop that. Zaino therefore gives each photo a random key and never sends it to a browser.

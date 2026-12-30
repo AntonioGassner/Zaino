@@ -1,0 +1,166 @@
+import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
+import { createPrivateKey, createPublicKey, type KeyObject } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { getPlatformProxy } from "wrangler";
+import { CannotOpen, createKeys, open, seal } from "./sealed-file.ts";
+
+/**
+ * Tables that stay out of every backup. The first three would let someone act as another person, and the last holds lists that
+ * nobody has decided on yet.
+ */
+const leftOut = ["sessions", "agents", "agent_requests", "imports"];
+
+/** The first part of a backup. The photos of its items follow in the order of the items. */
+interface Records {
+  /** The migrations that made the database, because the rows only fit into the same tables. */
+  migrations: string[];
+  /** The rows of each table in the order in which they were added, which some lists show. */
+  tables: Record<string, Record<string, unknown>[]>;
+}
+
+/** The reason why nothing was done, for the person at this computer. It never quotes a record. */
+class Refusal extends Error {}
+
+/** The local database and photos, as `npm run dev` uses them. */
+async function openStorage(persistTo = ".wrangler/state") {
+  const { env, dispose } = await getPlatformProxy<{ DB: D1Database; PHOTOS: R2Bucket }>({
+    persist: { path: join(persistTo, "v3") },
+    remoteBindings: false,
+    envFiles: [],
+  });
+  return { ...env, [Symbol.asyncDispose]: dispose };
+}
+
+/** The tables that belong in a backup, and the migrations that made them. */
+async function readSchema(db: D1Database) {
+  const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all<{ name: string }>();
+  const names = results.map(({ name }) => name);
+  if (!names.includes("d1_migrations")) {
+    throw new Refusal("There is no Zaino database here. Check --persist-to, or create the database with npm run db:init.");
+  }
+  const migrations = await db.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{ name: string }>();
+  return {
+    tables: names.filter((name) => !["d1_migrations", ...leftOut].includes(name) && !/^(sqlite|_cf)_/.test(name)),
+    migrations: migrations.results.map(({ name }) => name),
+  };
+}
+
+const photosOf = ({ tables }: Records) => tables.items.filter(({ photo_key }) => photo_key !== null);
+
+async function* readBackup({ DB: db, PHOTOS: photos }: { DB: D1Database; PHOTOS: R2Bucket }) {
+  const { tables, migrations } = await readSchema(db);
+  // One transaction, so that the records fit together while people use the app.
+  const contents = await db.batch<Record<string, unknown>>(tables.map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`)));
+  const records: Records = { migrations, tables: Object.fromEntries(tables.map((table, index) => [table, contents[index].results])) };
+  yield Buffer.from(JSON.stringify(records));
+  for (const { id, photo_key } of photosOf(records)) {
+    const photo = await photos.get(String(photo_key));
+    if (!photo) {
+      throw new Refusal(`Nothing was saved, because the photo of /items/${id} is missing. If someone has just replaced it, try again.`);
+    }
+    yield Buffer.from(await photo.arrayBuffer());
+  }
+}
+
+async function restore(backup: string, unlockKey: KeyObject, persistTo?: string) {
+  // The whole file has to be right before anything is written.
+  for (const _ of open(backup, unlockKey));
+  const [first] = open(backup, unlockKey);
+  const records: Records = JSON.parse(String(first));
+
+  await using storage = await openStorage(persistTo);
+  const { DB: db, PHOTOS: photos } = storage;
+  const { tables, migrations } = await readSchema(db);
+  if (migrations.join() !== records.migrations.join()) {
+    throw new Refusal(
+      `Nothing was restored, because the backup has another version of the database, up to ${records.migrations.at(-1)}. Restore it with the version of Zaino that saved it.`,
+    );
+  }
+  const found = await db.batch(tables.map((table) => db.prepare(`SELECT 1 FROM ${table} LIMIT 1`)));
+  if (found.some(({ results }) => results.length > 0)) {
+    throw new Refusal("Nothing was restored, because this copy already has records. Restore into a new, empty one.");
+  }
+
+  const keys = photosOf(records).map(({ photo_key }) => String(photo_key));
+  const stored: string[] = [];
+  try {
+    for (const photo of open(backup, unlockKey).drop(1)) {
+      const key = keys[stored.length];
+      stored.push(key);
+      await photos.put(key, photo);
+    }
+    await db.batch([db.prepare("PRAGMA defer_foreign_keys = on"), ...insertions(db, records)]);
+  } catch (error) {
+    for (const key of stored) await photos.delete(key);
+    throw error;
+  }
+}
+
+/** The database takes texts of up to 2 MB, so each statement adds only some of the rows. */
+const rowsAtOnce = 100;
+
+function insertions(db: D1Database, { tables }: Records) {
+  return Object.entries(tables).flatMap(([table, rows]) =>
+    Array.from({ length: Math.ceil(rows.length / rowsAtOnce) }, (_, index) => {
+      const columns = Object.keys(rows[0]);
+      return db
+        .prepare(
+          `INSERT INTO ${table} (${columns.join(", ")})
+           SELECT ${columns.map((column) => `value ->> '${column}'`).join(", ")} FROM json_each(?) ORDER BY key`,
+        )
+        .bind(JSON.stringify(rows.slice(index * rowsAtOnce, (index + 1) * rowsAtOnce)));
+    }),
+  );
+}
+
+function readKey(path: string, kind: "save" | "unlock") {
+  const text = readFileSync(path, "utf8");
+  try {
+    const key = kind === "save" ? createPublicKey(text) : createPrivateKey(text);
+    if (key.asymmetricKeyType === "x25519") return key;
+  } catch {
+    // The error says no more than the refusal below.
+  }
+  throw new Refusal(`Nothing was done, because ${path} is not ${kind === "save" ? "a save key" : "an unlock key"}.`);
+}
+
+const usage = `Usage: npm run backup:keys -- <new save key> <new unlock key>
+       npm run backup:save -- [--persist-to <directory>] <save key> <new backup>
+       npm run backup:restore -- [--persist-to <directory>] <unlock key> <backup>`;
+
+async function run() {
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { "persist-to": { type: "string" } } });
+  const [command, first, second, ...rest] = positionals;
+  const persistTo = values["persist-to"];
+  if (!first || !second || rest.length > 0) throw new Refusal(usage);
+  if (command === "keys") {
+    const { saveKey, unlockKey } = createKeys();
+    // The unlock key comes first, so that nobody can save with a key whose other half was never written.
+    writeFileSync(second, unlockKey, { flag: "wx", mode: 0o600 });
+    writeFileSync(first, saveKey, { flag: "wx", mode: 0o600 });
+    return `Whoever has ${first} can save backups. Only ${second} opens and restores them, so keep it apart. Nobody can replace it.`;
+  }
+  if (command === "save") {
+    const saveKey = readKey(first, "save");
+    await using storage = await openStorage(persistTo);
+    await seal(second, saveKey, readBackup(storage));
+    return `Saved ${second}. Only the unlock key opens it.`;
+  }
+  await restore(second, readKey(first, "unlock"), persistTo);
+  return "Restored. Everyone has the access that they had when the backup was saved, and has to sign in and connect their agents again.";
+}
+
+try {
+  console.log(await run());
+} catch (error) {
+  if (error instanceof CannotOpen) {
+    console.error("Nothing was restored. The backup is damaged, or this is not the key that unlocks it.");
+  } else if (error instanceof Refusal || (error instanceof Error && "syscall" in error)) {
+    console.error(error.message); // Failures of the file system name only the path.
+  } else {
+    throw error;
+  }
+  process.exitCode = 1;
+}

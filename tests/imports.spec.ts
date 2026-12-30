@@ -10,6 +10,7 @@ import {
   fact,
   giveAccess,
   hiddenFields,
+  importDirectly,
   itemEntry,
   lendDirectly,
   openForm,
@@ -19,6 +20,7 @@ import {
   redPhoto,
   signIn,
   test,
+  upload,
 } from "./support/test.ts";
 
 /** Twelve different items. The last two have no weight. */
@@ -56,21 +58,6 @@ async function openPreview(page: Page, inventory: string, file: string) {
   await page.getByRole("link", { name: "Import a list" }).click();
   await page.getByLabel("List").setInputFiles(file);
   await page.getByRole("button", { name: "Preview" }).click();
-}
-
-/** Uploads the list with direct requests and returns the answer, which is the preview unless the list was refused. */
-async function upload(person: APIRequestContext, inventory: string, list: string | Buffer) {
-  const file = { name: "list.csv", mimeType: "text/csv", buffer: Buffer.from(list) };
-  return person.post("/imports", { multipart: { ...(await openForm(person, `${inventory}/imports/new`)), list: file } });
-}
-
-/** Imports the list with direct requests as it is, without a choice, and returns what its preview showed. */
-async function importDirectly(person: APIRequestContext, inventory: string, list: string) {
-  const preview = await upload(person, inventory, list);
-  const shown = await preview.text();
-  const applied = await person.post(new URL(preview.url()).pathname, { form: hiddenFields(shown) });
-  expect(applied.status()).toBe(200);
-  return shown;
 }
 
 /** Sends the form of the preview with these choices. */

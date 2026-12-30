@@ -21,13 +21,20 @@ export function initialize(state: string, ...options: string[]) {
   if (status !== 0) throw new Error(`Initialization failed:\n${output}`);
 }
 
-/** Runs one of the npm scripts that work on the local database. */
-export function runScript(name: "db:init" | "space:add" | "supply:permit", state: string, ...options: string[]) {
-  const { status, stdout, stderr } = spawnSync(
-    process.execPath,
-    ["--run", name, "--", "--persist-to", state, ...options],
-    { encoding: "utf8" },
-  );
+/** Runs one of the npm scripts that work on the local database and photos. */
+export function runScript(name: StateScript, state: string, ...options: string[]) {
+  return run(name, "--persist-to", state, ...options);
+}
+
+type StateScript = "db:init" | "space:add" | "supply:permit" | "backup:save" | "backup:restore";
+
+/** Makes the two keys of backups with `npm run backup:keys`. */
+export function makeKeys(saveKey: string, unlockKey: string) {
+  return run("backup:keys", saveKey, unlockKey);
+}
+
+function run(script: StateScript | "backup:keys", ...options: string[]) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["--run", script, "--", ...options], { encoding: "utf8" });
   return { status, output: stdout + stderr };
 }
 
@@ -88,6 +95,11 @@ export function alter(app: Pick<App, "state">, store: "d1/miniflare-D1DatabaseOb
   const database = new DatabaseSync(join(directory, file));
   database.exec(sql);
   database.close();
+}
+
+/** How many photos are in the bucket, whether or not an item uses them. */
+export function storedPhotos(app: Pick<App, "state">) {
+  return readdirSync(join(app.state, "v3/r2/zaino-photos/blobs")).length;
 }
 
 async function freePort() {

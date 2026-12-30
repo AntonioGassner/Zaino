@@ -1,13 +1,7 @@
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
-import { alter, type App } from "./support/app.ts";
+import { alter, storedPhotos } from "./support/app.ts";
 import { addItemDirectly, bluePhoto, expect, itemEntry, openAddForm, openForm, redPhoto, test } from "./support/test.ts";
 
 const entry = (photo: typeof redPhoto) => ({ ...itemEntry(), photo });
-
-function storedPhotos(app: App) {
-  return readdirSync(join(app.state, "v3/r2/zaino-photos/blobs")).length;
-}
 
 test("a photo that was replaced or came with a repeated add form is not kept", async ({ ada, app }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
