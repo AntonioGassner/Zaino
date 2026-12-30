@@ -7,6 +7,7 @@ import {
   fact,
   giveAccess,
   lendDirectly,
+  openForm,
   permitDirectly,
   personalCode,
   recordsOf,
@@ -148,6 +149,42 @@ test("Ada's agent reads where the slings at home are apart from those in a stash
   expect(await use(agent, "update_item", { item, version, location })).toMatchObject(apart);
   await depositDirectly(ada, stash, "Example sling", "3");
   expect(await use(agent, "read_item", { item })).toMatchObject({ location: "Example shed", onHand: 0, stored: [{ count: 2 }, { count: 3 }] });
+});
+
+test("Ada, who manages the club but lost her role in the stash, takes its rope there and hands it over, and a contributor cannot take it", async ({
+  app,
+  ada,
+  bo,
+  cy,
+  dia,
+}) => {
+  const club = await addSpace(app, "association", "Example Club", ada);
+  await giveAccess(ada, club, cy);
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  const rope = await addItemDirectly(ada, { name: "Example rope", count: "3" }, undefined, club);
+  await permitDirectly(ada, rope, dia);
+  const deposit = await depositDirectly(dia, stash, "Example rope", "3");
+  await giveAccess(dia, stash, ada);
+  expect((await dia.post(`${stash}/access/revoke`, { form: { person: await personalCode(ada) } })).status()).toBe(200);
+
+  const before = await recordsOf(cy, [deposit, rope]);
+  expect(before[deposit]).not.toContain("I have taken it");
+  const { seen } = await openForm(ada, deposit);
+  expect((await cy.post(`${deposit}/withdraw`, { form: { id: crypto.randomUUID(), seen, pieces: "1" } })).status()).toBe(403);
+  const cys = await clientOf(app, cy);
+  expect(await use(cys, "read_stored", { deposit: idOf(deposit) })).toMatchObject({ canCheck: false, canTake: false });
+  expect(await refusal(cys, "withdraw", { deposit: idOf(deposit), version: seen, pieces: 1 })).toBe(notInStash);
+  expect(await recordsOf(cy, [deposit, rope])).toEqual(before);
+
+  const loan = await withdrawDirectly(ada, deposit);
+  const handover = { ...(await openForm(ada, loan)), person: await personalCode(bo), name: "" };
+  expect((await ada.post(`${loan}/handover`, { form: handover })).status()).toBe(200);
+  expect(await (await bo.get(loan)).text()).toContain("Example rope");
+  await withdrawDirectly(ada, deposit);
+  const adas = await clientOf(app, ada);
+  const [taken] = await use(adas, "list_borrowed");
+  expect(taken).toMatchObject({ canHandOver: true });
+  expect(await use(adas, "hand_over", { loan: taken.id, version: taken.version, name: "Fay" })).toContain("Handed over.");
 });
 
 for (const role of ["contributor", "administrator"] as const) {

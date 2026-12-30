@@ -12,7 +12,7 @@ export interface BorrowedGear
   owner: string;
   /**
    * The name of the association that owns it, or of the stash that it was taken from, if the holder has lost access there
-   * and can therefore only return it. Otherwise null.
+   * and can therefore only return it. Otherwise null, as for everyone who manages the inventory of its owner.
    */
   lostSpace: string | null;
 }
@@ -25,7 +25,8 @@ export const lostSpace = `(SELECT name FROM former_access JOIN spaces ON spaces.
   WHERE person_id = loans.holder_id
     AND space_id IN (items.owner_id,
       (SELECT stash_id FROM withdrawals JOIN deposits ON deposits.id = deposit_id WHERE withdrawals.id = loans.id))
-    AND NOT EXISTS (SELECT 1 FROM access WHERE access.space_id = spaces.id AND access.person_id = loans.holder_id))`;
+    AND NOT EXISTS (SELECT 1 FROM access WHERE access.space_id = spaces.id AND access.person_id = loans.holder_id)
+    AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = loans.holder_id AND access.space_id = items.owner_id AND role <> 'contributor'))`;
 
 const borrowedGear = `SELECT loans.id, loans.count, lent_at AS lentAt, loans.last_change AS lastChange, coalesce(gear, items.name) AS name,
     weight_grams AS weightGrams, distinction, condition, photo_key AS photoKey, owner_id AS ownerId,
