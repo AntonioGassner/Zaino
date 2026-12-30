@@ -523,7 +523,7 @@ app.post("/deposits/:id/condition", async (c) => {
   if ("problem" in entry) return showStored(c, 400, entry.problem);
   const gear = await findStored(c.env.DB, c.var.person, id);
   if (gear && !gear.isInStash) return showStored(c, 403, notInStash);
-  const changed = isChange(form) && (await changeStoredCondition(c.env, c.var.person, id, entry.condition, form));
+  const changed = isChange(form) && (await changeStoredCondition(c.env, c.var.person, gear, entry.condition, form));
   return changed ? c.redirect(`/deposits/${changed.id}`, 303) : showStored(c, 409, changedSince("gear"));
 });
 

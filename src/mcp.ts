@@ -442,8 +442,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     "Changes the condition of all pieces of a deposit. The answer can have a new identifier, because pieces that differ are kept apart.",
     { deposit: z.string(), version, condition },
     async ({ deposit, version, condition }) => {
-      await openInStash(deposit);
-      const changed = await changeStoredCondition(env, person, deposit, condition, changeOf(version));
+      const changed = await changeStoredCondition(env, person, await openInStash(deposit), condition, changeOf(version));
       return changed ? describeStored(changed) : refuse(changedSince("gear"));
     },
   );

@@ -287,12 +287,11 @@ export async function confirmStoredSighting(db: D1Database, { id, itemId }: Stor
 /**
  * Changes the condition of the gear in the stash and of no other pieces of the owner's, which makes it an item of its own if
  * there are any. Returns the gear as it is then, or null if nothing changed because the gear has changed since the form was
- * opened. A form that is sent twice changes it once.
+ * opened. A form that is sent twice changes it once, and may then find no `gear` any more.
  */
-export async function changeStoredCondition(env: Env, person: Person, id: string, condition: Condition | null, { seen, change }: Change) {
-  const gear = await findStored(env.DB, person, id);
+export async function changeStoredCondition(env: Env, person: Person, gear: StoredGear | null, condition: Condition | null, { seen, change }: Change) {
   if (gear) {
-    const { itemId, ownerId, count, distinction } = gear;
+    const { id, itemId, ownerId, count, distinction } = gear;
     if (count === gear.itemCount || condition === gear.condition) {
       await changeCondition(env.DB, { id: ownerId }, itemId, condition, { seen, change });
     } else {
@@ -301,7 +300,7 @@ export async function changeStoredCondition(env: Env, person: Person, id: string
   }
   const splitOff = await findStored(env.DB, person, change);
   if (splitOff) return splitOff;
-  const changed = await findStored(env.DB, person, id);
+  const changed = gear && (await findStored(env.DB, person, gear.id));
   return changed?.lastChange === change ? changed : null;
 }
 
