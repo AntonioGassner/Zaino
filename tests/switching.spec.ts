@@ -66,3 +66,24 @@ test("when Bo signs in without Ada signing out, nothing of Ada's is left in the 
   await expectNothingOfAdas(page, lamp);
   await expectSignedOut(request, adasSession);
 });
+
+for (const leave of ["Ada signs out", "Bo signs in"]) {
+  test(`when ${leave} in one tab, the other tabs stop showing Ada's items`, async ({ page, context }) => {
+    await openAdasLamp(page);
+    const other = await context.newPage();
+    await other.goto("/");
+    await expect(other.getByText("Example lamp")).toBeVisible();
+
+    if (leave === "Bo signs in") {
+      await page.goto("/auth/sign-in");
+      await page.getByRole("link", { name: "Bo" }).click();
+      await expect(other.getByRole("heading", { name: "Bo's inventory" })).toBeVisible();
+    } else {
+      await page.getByRole("link", { name: "Inventory" }).click();
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await expect(other.getByRole("link", { name: "Sign in with Google" })).toBeVisible();
+    }
+
+    await expect(other.locator("body")).not.toContainText(/Ada|Example lamp/);
+  });
+}

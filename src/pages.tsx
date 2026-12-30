@@ -3,7 +3,8 @@ import type { Child } from "hono/jsx";
 import { heaviestGrams, longestName, type Item } from "./inventory";
 import type { Person } from "./sessions";
 
-function Page({ title, children }: { title: string; children: Child }) {
+/** `personId` is whose page this is, or empty when nobody is signed in. Leave it out if the page doesn't tell. */
+function Page({ title, personId, children }: { title: string; personId?: string; children: Child }) {
   return (
     <>
       {raw("<!doctype html>")}
@@ -13,6 +14,7 @@ function Page({ title, children }: { title: string; children: Child }) {
           <meta name="viewport" content="width=device-width" />
           <title>{title} · Zaino</title>
           <link rel="stylesheet" href="/style.css" />
+          {personId !== undefined && <script src="/person.js" data-person={personId} />}
         </head>
         <body>
           <main>{children}</main>
@@ -24,7 +26,7 @@ function Page({ title, children }: { title: string; children: Child }) {
 
 export function WelcomePage() {
   return (
-    <Page title="Sign in">
+    <Page title="Sign in" personId="">
       <h1>Zaino</h1>
       <p>Your gear, in one private inventory.</p>
       <SignInLink />
@@ -63,7 +65,7 @@ function SignInLink() {
 
 export function InventoryPage({ person, items }: { person: Person; items: Item[] }) {
   return (
-    <Page title="Inventory">
+    <Page title="Inventory" personId={person.id}>
       <h1>{person.name}'s inventory</h1>
       {items.length === 0 ? <p>No items yet</p> : <p>{totalWeight(items)}</p>}
       <ul class="items">
@@ -89,7 +91,7 @@ export function InventoryPage({ person, items }: { person: Person; items: Item[]
 export function NewItemPage(props: { person: Person; typed?: TypedItem; problem?: string }) {
   const { person, typed, problem } = props;
   return (
-    <Page title="Add an item">
+    <Page title="Add an item" personId={person.id}>
       <InventoryLink />
       <h1>Add an item</h1>
       <ItemForm action="/items" typed={typed} problem={problem} button="Add item">
@@ -104,7 +106,7 @@ export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem;
   const { person, item, problem } = props;
   const typed = props.typed ?? { name: item.name, weight: item.weightGrams?.toString() };
   return (
-    <Page title={item.name}>
+    <Page title={item.name} personId={person.id}>
       <InventoryLink />
       <h1>{item.name}</h1>
       <dl>
