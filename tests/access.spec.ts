@@ -93,7 +93,7 @@ test("Bo and a signed-out visitor cannot use Ada's kits, split her count or conf
   const kit = await addKitDirectly(ada, "Example kit", [sling]);
   const split = { ...(await openForm(ada, sling)), pieces: "1", distinction: "", condition: "worn" };
   const newKit = { ...(await openForm(ada, "/kits/new")), name: "Taken" };
-  const change = { name: "Taken", "items[]": lamp.replace("/items/", "") };
+  const change = { ...(await openForm(ada, kit)), name: "Taken", "items[]": lamp.replace("/items/", "") };
   // The forms carry new identifiers each time they are opened.
   const pages = async () => {
     const texts = await Promise.all(["/", "/kits", kit, sling, lamp].map(async (path) => (await ada.get(path)).text()));

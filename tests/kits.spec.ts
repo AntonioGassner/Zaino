@@ -66,15 +66,39 @@ test("a kit follows its items through edits and splits", async ({ ada }) => {
   expect(page).toMatch(/<ul.*Worn.*<\/ul>/s);
 });
 
+test("a kit form opened before a split or another change saves nothing and shows the kit as it is now", async ({ page, ada }) => {
+  const ropes = await addItemDirectly(ada, { name: "Example rope", count: "2", weight: "3600" });
+  const kit = await addKitDirectly(ada, "Example kit", [ropes]);
+  await signIn(page, "Ada");
+  await page.goto(kit);
+  await ada.post(`${ropes}/split`, { form: { ...(await openForm(ada, ropes)), pieces: "1", distinction: "", condition: "worn" } });
+
+  await page.getByLabel("Name").fill("Example caving kit");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("alert")).toHaveText(/^Nothing was saved, because the kit changed after you opened this page\./);
+  await expect(page.getByRole("alert")).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Example kit" })).toBeVisible();
+  const stale = await openForm(ada, kit);
+  await page.getByLabel("Name").fill("Example caving kit");
+  await page.getByRole("button", { name: "Save changes" }).click();
+
+  await expect(page.getByRole("heading", { name: "Example caving kit" })).toBeVisible();
+  await expect(page.getByText("7200 g known, 0 weights missing")).toBeVisible();
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  for (const form of [stale, {}]) expect((await ada.post(kit, { form: { ...form, name: "Example old kit" } })).status()).toBe(409);
+  expect(await (await ada.get(kit)).text()).toMatch(/Example caving kit.*7200 g known/s);
+});
+
 test("a kit with a missing name or something that is not Ada's gear is not saved", async ({ ada, bo }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
   const pot = await addItemDirectly(bo, { name: "Example pot" });
   const kit = await addKitDirectly(ada, "Example kit", [lamp]);
   const id = (path: string) => path.split("/").at(-1)!;
+  const opened = { ...(await openForm(ada, "/kits/new")), ...(await openForm(ada, kit)) };
 
   for (const mistake of [{ name: " " }, { name: "x".repeat(201) }, { "items[]": id(pot) }, { "items[]": "guess" }]) {
     for (const path of ["/kits", kit]) {
-      const form = { ...(await openForm(ada, "/kits/new")), name: "Changed", "items[]": id(lamp), ...mistake };
+      const form = { ...opened, name: "Changed", "items[]": id(lamp), ...mistake };
       const refusal = await ada.post(path, { form });
       expect(refusal.status()).toBe(400);
       expect(await refusal.text()).not.toContain("Example pot");
@@ -87,11 +111,16 @@ test("a kit with a missing name or something that is not Ada's gear is not saved
   expect(await (await ada.get(kit)).text()).toMatch(/<ul.*Example lamp.*<\/ul>/s);
 });
 
-test("sending one kit form twice makes one kit", async ({ ada }) => {
+test("sending one kit form twice makes one kit and changes it once", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
-  const form = { ...(await openForm(ada, "/kits/new")), name: "Example kit", "items[]": lamp.split("/").at(-1)! };
+  const opened = await openForm(ada, "/kits/new");
+  const form = { ...opened, name: "Example kit", "items[]": lamp.split("/").at(-1)! };
 
   for (const _ of [1, 2]) expect((await ada.post("/kits", { form })).status()).toBe(200);
 
   expect((await (await ada.get("/kits")).text()).match(/<li>/g)).toHaveLength(1);
+  const kit = `/kits/${opened.id}`;
+  const change = { ...(await openForm(ada, kit)), name: "Example light kit" };
+  for (const _ of [1, 2]) expect((await ada.post(kit, { form: change })).status()).toBe(200);
+  expect(await (await ada.get(kit)).text()).toMatch(/Example light kit.*Nothing in this kit yet/s);
 });

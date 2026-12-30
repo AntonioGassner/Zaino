@@ -241,6 +241,10 @@ export async function splitItem(env: Env, owner: Person, id: string, entry: Spli
       env.DB.prepare(
         "INSERT INTO kit_items (kit_id, item_id) SELECT kit_id, ? FROM kit_items WHERE item_id = ? AND changes() = 1",
       ).bind(entry.newId, id),
+      env.DB.prepare(
+        `UPDATE kits SET last_change = ?1
+         WHERE changes() > 0 AND id IN (SELECT kit_id FROM kit_items WHERE item_id = ?1)`,
+      ).bind(entry.newId),
     ]);
     return split.meta.changes === 0 ? photoKey : null;
   });

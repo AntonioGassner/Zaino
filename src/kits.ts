@@ -1,4 +1,4 @@
-import { longestText, readText, type Item } from "./inventory";
+import { longestText, readText, type Change, type Item } from "./inventory";
 import type { Person } from "./sessions";
 
 export interface KitEntry {
@@ -8,6 +8,8 @@ export interface KitEntry {
 
 export interface Kit extends KitEntry {
   id: string;
+  /** The `change` of the form that last changed the kit, also by splitting an item in it. Empty when none has. */
+  lastChange: string;
 }
 
 /** The usable content of a submitted kit form, or what its sender needs to correct. `items` is the owner's inventory. */
@@ -37,11 +39,11 @@ export async function listKits(db: D1Database, owner: Person) {
 export async function findKit(db: D1Database, owner: Person, id: string): Promise<Kit | null> {
   const kit = await db
     .prepare(
-      `SELECT id, name, (SELECT json_group_array(item_id) FROM kit_items WHERE kit_id = kits.id) AS itemIds
+      `SELECT id, name, last_change AS lastChange, (SELECT json_group_array(item_id) FROM kit_items WHERE kit_id = kits.id) AS itemIds
        FROM kits WHERE id = ? AND owner_id = ?`,
     )
     .bind(id, owner.id)
-    .first<{ id: string; name: string; itemIds: string }>();
+    .first<Omit<Kit, "itemIds"> & { itemIds: string }>();
   return kit && { ...kit, itemIds: JSON.parse(kit.itemIds) };
 }
 
@@ -56,13 +58,20 @@ export async function addKit(db: D1Database, owner: Person, id: string, { name, 
   ]);
 }
 
-export async function editKit(db: D1Database, owner: Person, id: string, { name, itemIds }: KitEntry) {
-  const own = "(SELECT id FROM kits WHERE id = ? AND owner_id = ?)";
-  await db.batch([
-    db.prepare("UPDATE kits SET name = ? WHERE id = ? AND owner_id = ?").bind(name, id, owner.id),
-    db.prepare(`DELETE FROM kit_items WHERE kit_id = ${own}`).bind(id, owner.id),
+/**
+ * Returns false and changes nothing if the kit has changed since the form was opened, because the form would undo that
+ * change. Sending the form twice finds its own change the second time.
+ */
+export async function editKit(db: D1Database, owner: Person, id: string, { name, itemIds }: KitEntry, { seen, change }: Change) {
+  const saved = "(SELECT id FROM kits WHERE id = ? AND owner_id = ? AND last_change = ?)";
+  const [update] = await db.batch([
     db
-      .prepare(`INSERT INTO kit_items (kit_id, item_id) SELECT kits.id, value FROM ${own} AS kits, json_each(?)`)
-      .bind(id, owner.id, JSON.stringify(itemIds)),
+      .prepare("UPDATE kits SET name = ?, last_change = ? WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)")
+      .bind(name, change, id, owner.id, seen, change),
+    db.prepare(`DELETE FROM kit_items WHERE kit_id = ${saved}`).bind(id, owner.id, change),
+    db
+      .prepare(`INSERT INTO kit_items (kit_id, item_id) SELECT kits.id, value FROM ${saved} AS kits, json_each(?)`)
+      .bind(id, owner.id, change, JSON.stringify(itemIds)),
   ]);
+  return update.meta.changes > 0;
 }

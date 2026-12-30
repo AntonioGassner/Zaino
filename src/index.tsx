@@ -188,8 +188,11 @@ app.post("/kits/:id", async (c) => {
   if ("problem" in entry) {
     return c.html(<KitPage person={person} kit={kit} items={items} typed={form} problem={entry.problem} />, 400);
   }
-  await editKit(c.env.DB, person, kit.id, entry);
-  return c.redirect(`/kits/${kit.id}`, 303);
+  if (isChange(form) && (await editKit(c.env.DB, person, kit.id, entry, form))) return c.redirect(`/kits/${kit.id}`, 303);
+  const current = (await findKit(c.env.DB, person, kit.id))!; // Nothing removes kits.
+  const problem =
+    "Nothing was saved, because the kit changed after you opened this page. You see it as it is now. Make your change again.";
+  return c.html(<KitPage person={person} kit={current} items={await listItems(c.env.DB, person)} problem={problem} />, 409);
 });
 
 app.get("/auth/sign-in", async (c) => {

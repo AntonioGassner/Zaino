@@ -277,6 +277,7 @@ export function KitPage(props: { person: Person; kit: Kit; items: Item[]; typed?
     <Page title={kit.name} personId={person.id}>
       <KitsLink />
       <h1>{kit.name}</h1>
+      {problem && <p role="alert">{problem}</p>}
       {packed.length === 0 ? <p>Nothing in this kit yet</p> : <p>{totalWeight(packed)}</p>}
       <ItemList items={packed} />
       <h2>Change kit</h2>
@@ -285,9 +286,10 @@ export function KitPage(props: { person: Person; kit: Kit; items: Item[]; typed?
         name={typed ? typed.name : kit.name}
         chosen={typed ? chosenItems(typed) : kit.itemIds}
         items={items}
-        problem={problem}
         button="Save changes"
-      />
+      >
+        <ChangeFields seen={typed ? typed.seen : kit.lastChange} />
+      </KitForm>
     </Page>
   );
 }
