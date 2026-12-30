@@ -1,6 +1,6 @@
 import type { APIResponse } from "@playwright/test";
 import { exampleSettings, flaws } from "./support/provider.ts";
-import { addItemDirectly, expect, openAddForm, signInDirectly, test } from "./support/test.ts";
+import { addItemDirectly, bluePhoto, expect, openAddForm, redPhoto, signInDirectly, test } from "./support/test.ts";
 
 /** A refusal must not repeat the callback's code and state, the app's secret or whose identity it was. */
 async function expectBareRefusal(refusal: APIResponse) {
@@ -49,6 +49,9 @@ test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ 
   expect(inventory).toContain("Bo&#39;s inventory");
   expect(inventory).toContain("Example pot");
   expect(inventory).not.toContain("Example lamp");
+  const withoutPhoto = await (await bo.get("/items/without-photo")).text();
+  expect(withoutPhoto).toContain("Example pot");
+  expect(withoutPhoto).not.toContain("Example lamp");
   const read = await bo.get(lamp);
   expect(read.status()).toBe(404);
   expect(await read.text()).not.toMatch(/Ada|Example lamp|100/);
@@ -67,6 +70,7 @@ test("a signed-out visitor cannot read or change an inventory", async ({ ada, re
   const refusals = [
     await request.get(lamp, { headers }),
     await request.get("/items/new", { headers }),
+    await request.get("/items/without-photo", { headers }),
     await request.post(lamp, { headers, form }),
     await request.post("/items", { headers, form }),
   ];
@@ -175,11 +179,12 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   request,
   app,
 }) => {
-  const lamp = await addItemDirectly(ada, "Example lamp");
+  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
   const earlier = app.log().length;
   const log = () => app.log().slice(earlier);
-  await bo.post(lamp, { form: { name: "Bo's attempt", weight: "" } });
+  await bo.post(lamp, { multipart: { name: "Bo's attempt", weight: "", photo: bluePhoto } });
   await ada.post(lamp, { form: { name: "Ada's mistake", weight: "none" } });
+  await ada.post(lamp, { multipart: { name: "Ada's mistake", weight: "", photo: { ...bluePhoto, buffer: Buffer.from("not an image") } } });
   await request.post("/items", { headers: { origin: app.url, cookie: "__Host-session=guess" }, form: { name: "Visitor's attempt" } });
   const refusedSignIn = await signInDirectly(request, "Ada", "signature");
 
@@ -193,11 +198,12 @@ test("failed sign-ins and rejected requests put no credentials or private conten
     exampleSettings.OIDC_CLIENT_SECRET,
     "guess",
     "Example lamp",
+    bluePhoto.name,
     "attempt",
     "mistake",
     "Ada",
   ];
-  expect(secrets).toHaveLength(9);
+  expect(secrets).toHaveLength(10);
   for (const secret of secrets) expect(log()).not.toContain(secret);
 });
 
@@ -205,4 +211,20 @@ test("the local app offers no way to its database around sign-in", async ({ requ
   const databases = await request.get("/cdn-cgi/local/explorer/api/d1/database");
 
   expect(databases.status()).toBe(404);
+});
+
+test("nothing that Ada's browser receives opens her photo around sign-in", async ({ ada, request }) => {
+  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const received: string[] = [];
+  for (const path of ["/", lamp, `${lamp}/photo`]) {
+    const answer = await ada.get(path);
+    received.push(JSON.stringify(answer.headers()), await answer.text());
+  }
+  const identifiers = new Set(received.join().match(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g));
+  expect(identifiers.size).toBe(2); // Ada and her lamp
+
+  // Wrangler serves local objects here to anyone who knows their key.
+  for (const key of ["", ...identifiers]) {
+    expect((await request.get(`/cdn-cgi/local/r2/public/zaino-photos/${key}`)).status()).toBe(404);
+  }
 });

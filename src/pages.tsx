@@ -1,6 +1,6 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
-import { heaviestGrams, longestName, type Item } from "./inventory";
+import { heaviestGrams, longestName, withoutPhoto, type Item } from "./inventory";
 import type { Person } from "./sessions";
 
 /** `personId` is whose page this is, or empty when nobody is signed in. Leave it out if the page doesn't tell. */
@@ -64,20 +64,17 @@ function SignInLink() {
 }
 
 export function InventoryPage({ person, items }: { person: Person; items: Item[] }) {
+  const missingPhotos = withoutPhoto(items).length;
   return (
     <Page title="Inventory" personId={person.id}>
       <h1>{person.name}'s inventory</h1>
       {items.length === 0 ? <p>No items yet</p> : <p>{totalWeight(items)}</p>}
-      <ul class="items">
-        {items.map((item) => (
-          <li>
-            <a href={`/items/${item.id}`}>
-              <span>{item.name}</span>
-              <span class="weight">{weight(item)}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
+      {missingPhotos > 0 && (
+        <nav>
+          <a href="/items/without-photo">Without a photo ({missingPhotos})</a>
+        </nav>
+      )}
+      <ItemList items={items} />
       <a class="button" href="/items/new">
         Add an item
       </a>
@@ -85,6 +82,33 @@ export function InventoryPage({ person, items }: { person: Person; items: Item[]
         <button class="quiet">Sign out</button>
       </form>
     </Page>
+  );
+}
+
+export function WithoutPhotoPage({ person, items }: { person: Person; items: Item[] }) {
+  return (
+    <Page title="Items without a photo" personId={person.id}>
+      <InventoryLink />
+      <h1>Items without a photo</h1>
+      {items.length === 0 && <p>Every item has a photo</p>}
+      <ItemList items={items} />
+    </Page>
+  );
+}
+
+function ItemList({ items }: { items: Item[] }) {
+  return (
+    <ul class="items">
+      {items.map((item) => (
+        <li>
+          <a href={`/items/${item.id}`}>
+            {item.photoKey ? <img class="thumbnail" src={photoPath(item)} alt="" loading="lazy" /> : <span class="thumbnail" />}
+            <span class="name">{item.name}</span>
+            <span class="weight">{weight(item)}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -109,6 +133,7 @@ export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem;
     <Page title={item.name} personId={person.id}>
       <InventoryLink />
       <h1>{item.name}</h1>
+      {item.photoKey && <img class="photo" src={photoPath(item)} alt={`Photo of ${item.name}`} />}
       <dl>
         <dt>Owner</dt>
         <dd>{person.name}</dd>
@@ -139,12 +164,20 @@ function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; 
   const { action, typed, problem, button, children } = props;
   return (
     // Browsers would otherwise suggest what one person typed to the next person on the same phone.
-    <form method="post" action={action} autocomplete="off">
+    <form method="post" action={action} enctype="multipart/form-data" autocomplete="off">
       {children}
       {problem && <p role="alert">{problem}</p>}
       <label>
         Name
-        <input name="name" value={text(typed?.name)} required maxlength={longestName} />
+        <input
+          name="name"
+          value={text(typed?.name)}
+          required
+          maxlength={longestName}
+          // The server refuses a blank name too, but its answer cannot give back the chosen photo.
+          pattern=".*\S.*"
+          title="Not only spaces"
+        />
       </label>
       <label>
         Weight in grams
@@ -157,9 +190,18 @@ function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; 
           placeholder="Leave empty if unknown"
         />
       </label>
+      <label>
+        Photo
+        <input name="photo" type="file" accept="image/*" />
+      </label>
       <button>{button}</button>
+      <script src="/photo.js" />
     </form>
   );
+}
+
+function photoPath({ id }: Item) {
+  return `/items/${id}/photo`;
 }
 
 function text(field: unknown) {

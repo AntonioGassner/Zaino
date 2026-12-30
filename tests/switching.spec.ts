@@ -1,9 +1,12 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { addItem, expect, signIn, test } from "./support/test.ts";
+import { addItem, expect, redPhoto, signIn, test } from "./support/test.ts";
 
 async function openAdasLamp(page: Page) {
   await signIn(page, "Ada");
-  await addItem(page, "Example lamp");
+  await addItem(page, "Example lamp", "", redPhoto);
+  const lamp = page.url();
+  await page.goto(`${lamp}/photo`);
+  await page.goto(lamp);
 }
 
 async function expectNothingOfAdas(page: Page, lamp: string) {
@@ -24,8 +27,10 @@ async function expectNothingOfAdas(page: Page, lamp: string) {
     await page.goBack();
     visited.push(page.url());
     await expect(page.locator("body")).not.toContainText(/Ada's|Example lamp/);
+    await expect(page.locator("img")).toHaveCount(0);
   }
-  expect(visited).toContain(lamp);
+  expect(visited).toEqual(expect.arrayContaining([lamp, `${lamp}/photo`]));
+  expect((await page.goto(`${lamp}/photo`))!.status()).toBe(404);
 }
 
 async function expectSignedOut(request: APIRequestContext, session: string) {
@@ -67,6 +72,7 @@ for (const leave of ["Ada signs out", "Bo signs in"]) {
     const other = await context.newPage();
     await other.goto("/");
     await expect(other.getByText("Example lamp")).toBeVisible();
+    await expect(other.locator("img")).toHaveCount(1);
 
     if (leave === "Bo signs in") {
       await page.goto("/auth/sign-in");
@@ -79,5 +85,6 @@ for (const leave of ["Ada signs out", "Bo signs in"]) {
     }
 
     await expect(other.locator("body")).not.toContainText(/Ada|Example lamp/);
+    await expect(other.locator("img")).toHaveCount(0);
   });
 }

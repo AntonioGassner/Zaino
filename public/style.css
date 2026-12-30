@@ -52,6 +52,10 @@ input {
   font: inherit;
 }
 
+input[type="file"] {
+  padding-block: 0.75rem;
+}
+
 button,
 .button {
   display: block;
@@ -79,14 +83,39 @@ button,
 
 .items a {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
   gap: 1rem;
   padding-block: 0.75rem;
   border-bottom: 1px solid var(--line);
 }
 
+.thumbnail {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 6rem;
+  height: 6rem;
+  border-radius: 0.5rem;
+  object-fit: cover;
+}
+
+span.thumbnail {
+  border: 1px dashed var(--line);
+}
+
+.name {
+  flex-grow: 1;
+}
+
 .weight {
   flex-shrink: 0;
+}
+
+.photo {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  border-radius: 0.5rem;
+  object-fit: contain;
 }
 
 dl {
@@ -102,4 +131,12 @@ dd {
 [role="alert"] {
   margin: 0;
   color: var(--problem);
+}
+
+[role="alert"]:empty {
+  display: none;
+}
+
+:disabled {
+  opacity: 0.5;
 }

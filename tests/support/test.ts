@@ -1,4 +1,5 @@
 import { expect, test as base, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { initialize, startApp, temporaryState, type App } from "./app.ts";
 import { startProvider, type Flaw, type Person, type Provider } from "./provider.ts";
 
@@ -58,11 +59,12 @@ export async function signIn(page: Page, person: Person) {
   await page.getByRole("link", { name: person }).click();
 }
 
-export async function addItem(page: Page, name: string, weight = "") {
+export async function addItem(page: Page, name: string, weight = "", photo?: typeof redPhoto) {
   await page.goto("/");
   await page.getByRole("link", { name: "Add an item" }).click();
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Weight in grams").fill(weight);
+  if (photo) await page.getByLabel("Photo").setInputFiles(photo);
   await page.getByRole("button", { name: "Add item" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
 }
@@ -82,9 +84,18 @@ export async function openAddForm(owner: APIRequestContext): Promise<Record<stri
   return Object.fromEntries([...page.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(([, name, value]) => [name, value]));
 }
 
+/** A generated picture of one colour, as a form sends it. */
+function photo(name: string) {
+  return { name, mimeType: "image/jpeg", buffer: readFileSync(`tests/support/photos/${name}`) };
+}
+
+export const redPhoto = photo("red-lamp.jpg");
+export const bluePhoto = photo("blue-lamp.jpg");
+
 /** Adds an item with direct requests and returns its path. */
-export async function addItemDirectly(owner: APIRequestContext, name: string, weight = "") {
-  const added = await owner.post("/items", { form: { ...(await openAddForm(owner)), name, weight } });
+export async function addItemDirectly(owner: APIRequestContext, name: string, weight = "", photo?: typeof redPhoto) {
+  const fields = { ...(await openAddForm(owner)), name, weight };
+  const added = await owner.post("/items", { multipart: photo ? { ...fields, photo } : fields });
   expect(added.status()).toBe(200);
   return new URL(added.url()).pathname;
 }

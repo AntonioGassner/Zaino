@@ -14,19 +14,19 @@ The existing personal prototype remains separate from this repository.
 
 ## Run it on your computer
 
-Zaino is a Cloudflare Worker with a D1 database. Everything below runs locally and needs no Cloudflare or Google account. You need Node.js 24.2 or later, and Chrome or Edge. Other browsers may refuse the secure sign-in cookies on `http://localhost`.
+Zaino is a Cloudflare Worker with a D1 database and an R2 bucket for photos. Everything below runs locally and needs no Cloudflare or Google account. You need Node.js 24.2 or later, and Chrome or Edge. Other browsers may refuse the secure sign-in cookies on `http://localhost`.
 
 1. Install the dependencies with `npm ci`.
 2. Copy the example settings with `cp .dev.vars.example .dev.vars`. Git ignores the copy.
-3. Create the local database with `npm run db:init`. Run it again after pulling new files in `migrations/`.
+3. Create the local database with `npm run db:init`. Run it again after pulling new files in `migrations/`. The photo bucket needs no setup.
 4. Start the disposable identity provider with `npm run provider` and leave it running.
 5. In a second terminal, start the app with `npm run dev` and open <http://localhost:8787>.
 
-**Sign in with Google** then leads to the disposable provider, where you choose the fictional Ada or Bo. The database is kept in `.wrangler/state`, so inventories survive a restart. Delete that directory and repeat step 3 to start over.
+**Sign in with Google** then leads to the disposable provider, where you choose the fictional Ada or Bo. The database and photos are kept in `.wrangler/state`, so inventories survive a restart. Delete that directory and repeat step 3 to start over.
 
 ### Settings
 
-`wrangler.jsonc` holds the `DB` database binding and the defaults. `.dev.vars` overrides them on your computer. `wrangler.env` turns off Wrangler's own database explorer and request tracing, which would bypass sign-in.
+`wrangler.jsonc` holds the `DB` database binding, the `PHOTOS` bucket binding and the defaults. `.dev.vars` overrides them on your computer. `wrangler.env` turns off Wrangler's own database explorer and request tracing, which would bypass sign-in. Wrangler also serves local bucket objects without sign-in to anyone who knows their key, and has no setting to stop that. Zaino therefore gives each photo a random key and never sends it to a browser.
 
 | Setting | Default | Meaning |
 |---|---|---|

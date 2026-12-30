@@ -1,5 +1,5 @@
 import { initialize, startApp, temporaryState } from "./support/app.ts";
-import { addItemDirectly, expect, signInDirectly, testWithoutApp as test } from "./support/test.ts";
+import { addItemDirectly, expect, redPhoto, signInDirectly, testWithoutApp as test } from "./support/test.ts";
 
 test("Ada reopens the same inventory after the app restarts", async ({ provider, playwright }) => {
   using state = temporaryState();
@@ -9,7 +9,7 @@ test("Ada reopens the same inventory after the app restarts", async ({ provider,
     await using app = await startApp(state.path, provider);
     const ada = await playwright.request.newContext({ baseURL: app.url, extraHTTPHeaders: { origin: app.url } });
     await signInDirectly(ada, "Ada");
-    lamp = await addItemDirectly(ada, "Example lamp");
+    lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
   }
 
   await using app = await startApp(state.path, provider);
@@ -18,6 +18,7 @@ test("Ada reopens the same inventory after the app restarts", async ({ provider,
 
   expect(await inventory.text()).toMatch(/Ada&#39;s inventory.*0 g known, 1 weight missing.*Example lamp/s);
   expect(await (await ada.get(lamp)).text()).toMatch(/Example lamp.*Ada.*Unknown weight/s);
+  expect(await (await ada.get(`${lamp}/photo`)).body()).toEqual(redPhoto.buffer);
 });
 
 test("without turning on test mode a fixture identity cannot sign in", async ({ provider, request }) => {

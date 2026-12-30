@@ -6,8 +6,8 @@ import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
 import type { Env } from "./env";
 import { finishSignIn, ProviderUnusable, SignInRefused, startSignIn } from "./identity";
-import { addItem, editItem, findItem, isItemId, listItems, readItemDetails } from "./inventory";
-import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage } from "./pages";
+import { addItem, editItem, findItem, isItemId, listItems, readItemEntry, withoutPhoto } from "./inventory";
+import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage, WithoutPhotoPage } from "./pages";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
 
 const cookie = { prefix: "host", path: "/", secure: true, httpOnly: true, sameSite: "Lax" } satisfies CookieOptions;
@@ -21,6 +21,7 @@ app.use(
   secureHeaders({
     contentSecurityPolicy: {
       defaultSrc: ["'none'"],
+      imgSrc: ["'self'"],
       styleSrc: ["'self'"],
       scriptSrc: ["'self'"],
       formAction: ["'self'"],
@@ -60,10 +61,15 @@ app.post("/items", async (c) => {
   if (form.owner !== person.id || !isItemId(form.id)) {
     return c.html(<MessagePage title="Nothing was saved" text="Open your inventory and add the item again." />, 409);
   }
-  const details = readItemDetails(form);
-  if ("problem" in details) return c.html(<NewItemPage person={person} typed={form} problem={details.problem} />, 400);
-  await addItem(c.env.DB, person, form.id, details);
+  const entry = await readItemEntry(form);
+  if ("problem" in entry) return c.html(<NewItemPage person={person} typed={form} problem={entry.problem} />, 400);
+  await addItem(c.env, person, form.id, entry);
   return c.redirect(`/items/${form.id}`, 303);
+});
+
+app.get("/items/without-photo", async (c) => {
+  const { person } = c.var;
+  return c.html(<WithoutPhotoPage person={person} items={withoutPhoto(await listItems(c.env.DB, person))} />);
 });
 
 app.get("/items/:id", async (c) => {
@@ -71,15 +77,23 @@ app.get("/items/:id", async (c) => {
   return item ? c.html(<ItemPage person={c.var.person} item={item} />) : c.notFound();
 });
 
+app.get("/items/:id/photo", async (c) => {
+  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
+  if (!item?.photoKey) return c.notFound();
+  const photo = await c.env.PHOTOS.get(item.photoKey);
+  if (!photo) throw new Error("The item's photo is missing from storage");
+  return c.body(photo.body, 200, { "Content-Type": "image/jpeg" });
+});
+
 app.post("/items/:id", async (c) => {
   const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
   if (!item) return c.notFound();
   const form = await c.req.parseBody();
-  const details = readItemDetails(form);
-  if ("problem" in details) {
-    return c.html(<ItemPage person={c.var.person} item={item} typed={form} problem={details.problem} />, 400);
+  const entry = await readItemEntry(form);
+  if ("problem" in entry) {
+    return c.html(<ItemPage person={c.var.person} item={item} typed={form} problem={entry.problem} />, 400);
   }
-  await editItem(c.env.DB, c.var.person, item.id, details);
+  await editItem(c.env, c.var.person, item.id, entry);
   return c.redirect(`/items/${item.id}`, 303);
 });
 
