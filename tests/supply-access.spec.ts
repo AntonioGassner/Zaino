@@ -14,6 +14,7 @@ import {
   redPhoto,
   signIn,
   test,
+  withdrawDirectly,
 } from "./support/test.ts";
 
 const canister = { name: "Example canister", count: "2", condition: "good", distinction: "Example valve", fill: "full", amount: "230" };
@@ -84,13 +85,19 @@ test("someone at this computer lets Cy take Ada's canisters and ends it, and an 
   await signIn(page, "Cy");
   await page.goto(deposit);
   await expect(page.getByRole("button", { name: "I have taken it" })).toBeVisible();
-  const mistake = runScript("supply:permit", app.state, idOf(deposit), "guess");
-  expect(mistake).toMatchObject({ status: 1, output: expect.stringContaining("Nothing was changed.") });
+  const refused = { status: 1, output: expect.stringContaining("Nothing was changed.") };
+  for (const mistake of [[idOf(deposit), "guess"], ["--end", idOf(deposit), "guess"]]) {
+    expect(runScript("supply:permit", app.state, ...mistake), mistake.join(" ")).toMatchObject(refused);
+  }
+  expect(await canTake()).toBe(true);
   expect(runScript("supply:permit", app.state, "--end", idOf(deposit), code).status).toBe(0);
   const before = await recordsOf(dia, [stash, deposit]);
   await page.getByRole("button", { name: "I have taken it" }).click();
   await expect(page.getByRole("alert")).toContainText("Zaino has no permission for you to take these supplies of Ada.");
   expect(await recordsOf(dia, Object.keys(before))).toEqual(before);
+
+  await withdrawDirectly(ada, deposit, "2");
+  expect(runScript("supply:permit", app.state, idOf(deposit), code), "nothing is left there").toMatchObject(refused);
 });
 
 test("a permission to take supplies ends for good with the access to their stash or a corrected owner", async ({ app, ada, cy, dia }) => {
