@@ -136,7 +136,7 @@ export function SpacesPage({ person, spaces }: { person: Person; spaces: Space[]
         ))}
       </ul>
       <h2>Your personal code</h2>
-      <p>An administrator needs this code to give you access. It does not open your inventory.</p>
+      <p>Give this code to an administrator who gives you access, or to someone who lends or hands you gear. It does not open your inventory.</p>
       <p>
         <code>{person.id}</code>
       </p>

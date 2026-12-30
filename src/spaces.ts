@@ -69,7 +69,7 @@ export const sharedRoles = ["contributor", "administrator"] as const satisfies S
 export type SharedRole = (typeof sharedRoles)[number];
 
 export interface Member {
-  /** The identifier of the person, who gives it to administrators as their personal code. */
+  /** The identifier of the person, who gives it as their personal code to administrators and to whoever they take gear from. */
   id: string;
   name: string;
   role: SharedRole;
