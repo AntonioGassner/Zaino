@@ -78,6 +78,8 @@ app.get("/items/:id", async (c) => {
 });
 
 app.get("/items/:id/photo", async (c) => {
+  // A tab with only the image could not stop showing it when someone else signs in. The item's page does.
+  if (c.req.header("Sec-Fetch-Dest") === "document") return c.redirect(`/items/${c.req.param("id")}`, 303);
   const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
   if (!item?.photoKey) return c.notFound();
   const photo = await c.env.PHOTOS.get(item.photoKey);

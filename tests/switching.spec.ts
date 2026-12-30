@@ -4,9 +4,6 @@ import { addItem, expect, redPhoto, signIn, test } from "./support/test.ts";
 async function openAdasLamp(page: Page) {
   await signIn(page, "Ada");
   await addItem(page, "Example lamp", "", redPhoto);
-  const lamp = page.url();
-  await page.goto(`${lamp}/photo`);
-  await page.goto(lamp);
 }
 
 async function expectNothingOfAdas(page: Page, lamp: string) {
@@ -29,7 +26,7 @@ async function expectNothingOfAdas(page: Page, lamp: string) {
     await expect(page.locator("body")).not.toContainText(/Ada's|Example lamp/);
     await expect(page.locator("img")).toHaveCount(0);
   }
-  expect(visited).toEqual(expect.arrayContaining([lamp, `${lamp}/photo`]));
+  expect(visited).toContain(lamp);
   expect((await page.goto(`${lamp}/photo`))!.status()).toBe(404);
 }
 
@@ -73,6 +70,9 @@ for (const leave of ["Ada signs out", "Bo signs in"]) {
     await other.goto("/");
     await expect(other.getByText("Example lamp")).toBeVisible();
     await expect(other.locator("img")).toHaveCount(1);
+    const photo = await context.newPage();
+    await photo.goto(`${page.url()}/photo`);
+    await expect(photo.locator("img")).toHaveCount(1);
 
     if (leave === "Bo signs in") {
       await page.goto("/auth/sign-in");
@@ -84,7 +84,9 @@ for (const leave of ["Ada signs out", "Bo signs in"]) {
       await expect(other.getByRole("link", { name: "Sign in with Google" })).toBeVisible();
     }
 
-    await expect(other.locator("body")).not.toContainText(/Ada|Example lamp/);
-    await expect(other.locator("img")).toHaveCount(0);
+    for (const tab of [other, photo]) {
+      await expect(tab.locator("body")).not.toContainText(/Ada|Example lamp/);
+      await expect(tab.locator("img")).toHaveCount(0);
+    }
   });
 }
