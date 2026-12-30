@@ -99,6 +99,20 @@ test("the oldest usable supply that meets the request is suggested, and unsuitab
   expect(await suggested(cy, stash, { kind: "Example tea" })).toBeUndefined();
 });
 
+test("supplies whose owners wrote the same text differently are one choice, and choosing it finds the oldest", async ({ page, app, dia }) => {
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  await leave(dia, stash, "2026-04-01", { ...full, name: "Example  canister", distinction: "Screw  valve" });
+  await leave(dia, stash, "2026-05-01", { ...full, distinction: "screw valve" });
+  await signIn(page, "Dia");
+  await page.goto(stash);
+  await page.getByLabel("What has to set it apart").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "Suggest the oldest" }).click();
+  await expect(page.getByRole("status")).toContainText("Deposited 1 April 2026");
+  await expect(page.getByLabel("What you need").getByRole("option")).toHaveCount(1);
+  await expect(page.getByLabel("What has to set it apart").getByRole("option")).toHaveText(["Nothing in particular", "Screw valve"]);
+  await expect(page.getByLabel("What has to set it apart").getByRole("option", { selected: true })).toHaveText("Screw valve");
+});
+
 test("with only spoiled tea Cy is suggested none, and still sees it", async ({ page, app, cy, dia }) => {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
   await giveAccess(dia, stash, cy);

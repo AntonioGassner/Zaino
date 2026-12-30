@@ -13,8 +13,8 @@ export interface SupplyRequest {
 
 const isUsable = ({ condition }: StoredGear) => usability(condition) === "Available";
 
-/** Owners can write the same text in different ways. */
-const plain = (text: string | null) => (text ?? "").trim().toLowerCase();
+/** Owners can write the same text in different ways. Pages show any space between words as one. */
+const plain = (text: string | null) => (text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
 /** What can be used of each kind of supply in a stash. Kinds without anything usable are there too. */
 export function supplyTotals(stored: StoredGear[]) {
@@ -31,6 +31,12 @@ export function supplyTotals(stored: StoredGear[]) {
       isEstimate: usable.some(({ amountBasis }) => amountBasis === "estimated"),
     };
   });
+}
+
+/** Everything that sets supplies in a stash apart, each once. */
+export function supplyDistinctions(stored: StoredGear[]) {
+  const distinctions = stored.flatMap(({ fill, distinction }) => (fill && distinction ? distinction : []));
+  return [...Map.groupBy(distinctions, plain).values()].map(([first]) => first);
 }
 
 /** The oldest usable supplies in a stash that meet the request. Undefined when there are none. */

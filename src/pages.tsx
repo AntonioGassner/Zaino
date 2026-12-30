@@ -26,7 +26,7 @@ import { groupByHolder, type BorrowedGear } from "./loans";
 import type { LenderNote } from "./notes";
 import type { OpenRequest } from "./requests";
 import type { Person } from "./sessions";
-import { suggestSupply, supplyTotals, type SupplyRequest } from "./supplies";
+import { suggestSupply, supplyDistinctions, supplyTotals, type SupplyRequest } from "./supplies";
 import { canManage, pathOf, personalSpace, sharedRoles, type Member, type SharedRole, type Space } from "./spaces";
 
 /** `personId` is whose page this is, or empty when nobody is signed in. Leave it out if the page doesn't tell. */
@@ -177,7 +177,7 @@ export function StashPage(props: { person: Person; stash: Space; stored: StoredG
               </>
             ))}
           </dl>
-          <SuggestionForm stash={stash} stored={stored} wanted={wanted} />
+          <SuggestionForm stash={stash} kinds={totals.map(({ kind }) => kind)} distinctions={supplyDistinctions(stored)} wanted={wanted} />
         </>
       )}
       {wanted && <Suggestion wanted={wanted} gear={suggestSupply(stored, wanted)} />}
@@ -196,15 +196,17 @@ function usableAmount({ full, partial, knownGrams, missingAmounts, isEstimate }:
   return pieces ? [pieces, knownGrams > 0 && grams(knownGrams, isEstimate), missing].filter(Boolean).join(", ") : "None usable";
 }
 
-function SuggestionForm({ stash, stored, wanted }: { stash: Space; stored: StoredGear[]; wanted?: SupplyRequest }) {
-  const distinctions = [...new Set(stored.flatMap(({ fill, distinction }) => (fill && distinction ? distinction : [])))];
+function SuggestionForm(props: { stash: Space; kinds: string[]; distinctions: string[]; wanted?: SupplyRequest }) {
+  const { stash, kinds, distinctions, wanted } = props;
   return (
     <form action={pathOf(stash)}>
       <label>
         What you need
         <select name="kind">
-          {supplyTotals(stored).map(({ kind }) => (
-            <option selected={wanted?.kind === kind}>{kind}</option>
+          {kinds.map((kind) => (
+            <option value={kind} selected={wanted?.kind === kind}>
+              {kind}
+            </option>
           ))}
         </select>
       </label>
@@ -214,7 +216,9 @@ function SuggestionForm({ stash, stored, wanted }: { stash: Space; stored: Store
           <select name="distinction">
             <option value="">Nothing in particular</option>
             {distinctions.map((distinction) => (
-              <option selected={wanted?.distinction === distinction}>{distinction}</option>
+              <option value={distinction} selected={wanted?.distinction === distinction}>
+                {distinction}
+              </option>
             ))}
           </select>
         </label>
