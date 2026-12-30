@@ -243,7 +243,7 @@ test("an agent cannot send a photo that says more than the picture or is larger 
   const picture = bluePhoto.buffer;
   const withSegment = (marker: number, content: string) => {
     const header = Buffer.from([0xff, marker, 0, content.length + 2]);
-    return Buffer.concat([picture.subarray(0, 2), header, Buffer.from(content), picture.subarray(2)]);
+    return Buffer.concat([picture.subarray(0, 2), header, Buffer.from(content, "latin1"), picture.subarray(2)]);
   };
   const frame = picture.indexOf(Buffer.from([0xff, 0xc0]));
   const wide = Buffer.from(picture);
@@ -252,6 +252,10 @@ test("an agent cannot send a photo that says more than the picture or is larger 
   for (const [photo, problem] of [
     [withSegment(0xe1, "Exif\0\0 Example shed"), "remove everything but the picture"],
     [withSegment(0xfe, "Example shed"), "remove everything but the picture"],
+    [withSegment(0xe0, "JFXX\0\x13 a small copy"), "remove everything but the picture"],
+    [withSegment(0xe0, "JFIF\0\x01\x02\0\0\x01\0\x01\x01\x01 a small copy"), "remove everything but the picture"],
+    [withSegment(0xe2, "MPF\0 Example shed"), "remove everything but the picture"],
+    [withSegment(0xee, "Example shed"), "remove everything but the picture"],
     [Buffer.concat([picture, withSegment(0xe1, "Exif\0\0")]), "remove everything but the picture"],
     [wide, "at most 1280 pixels"],
     [Buffer.from("not an image"), "Send a JPEG photo."],
@@ -261,6 +265,11 @@ test("an agent cannot send a photo that says more than the picture or is larger 
   }
 
   expect(await readPhoto(agent, item)).toEqual(redPhoto.buffer);
+  // How editors mark the colours of a picture.
+  const { version } = await use(agent, "read_item", { item });
+  const withColours = withSegment(0xee, "Adobe\0\x64\0\0\0\0\x01");
+  await use(agent, "set_photo", { item, version, jpeg: withColours.toString("base64") });
+  expect(await readPhoto(agent, item)).toEqual(withColours);
 });
 
 test("an older version, an impossible entry or an unknown field changes nothing", async ({ app, ada }) => {

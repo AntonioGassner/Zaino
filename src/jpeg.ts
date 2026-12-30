@@ -43,14 +43,23 @@ export function readJpeg(bytes: Uint8Array): Picture | null {
       // Some cameras append more pictures, with their own details.
       if (at > end && bytes[at + 1] === 0xd9) return { longestSide, hasExtras: hasExtras || at + 2 < bytes.length };
     } else if (marker === 0xfe || marker >> 4 === 0xe) {
-      // A comment or data for an application. Only the basic header and the two kinds about colours belong to the picture.
-      hasExtras ||= ![0xe0, 0xe2, 0xee].includes(marker);
+      // A comment or data for an application.
+      hasExtras ||= !belongsToPicture(marker, segment);
     } else if (marker !== 0xdd) {
       // Not a restart interval either.
       return null;
     }
   }
   return null;
+}
+
+/** The basic header without a small copy of the picture, a colour profile, or how an Adobe program stored the colours. */
+function belongsToPicture(marker: number, segment: Uint8Array) {
+  // Other programs use the same markers for their own data, which starts with another name.
+  const name = String.fromCharCode(...segment.subarray(0, 12));
+  if (marker === 0xe0) return name.startsWith("JFIF\0") && segment.length === 14;
+  if (marker === 0xe2) return name === "ICC_PROFILE\0";
+  return marker === 0xee && name.startsWith("Adobe") && segment.length === 12;
 }
 
 function readQuantizationTables(segment: Uint8Array, tables: Set<string>) {
