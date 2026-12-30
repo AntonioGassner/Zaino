@@ -263,6 +263,8 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   await ada.post(lamp, { form: itemEntry({ name: "Ada's mistake", location: "Example shed", condition: "lost" }) });
   await ada.post(`${lamp}/split`, { form: { pieces: "none", distinction: "Ada's mistake" } });
   await ada.post("/kits", { form: { ...(await openForm(ada, "/kits/new")), name: "Ada's mistake", "items[]": "guess" } });
+  await ada.post(`${lamp}/lend`, { form: { ...(await openForm(ada, `${lamp}/lend`)), pieces: "1", person: "guess", name: "" } });
+  await ada.post("/borrowed", { form: { ...(await openForm(ada, "/borrowed")), name: "Ada's mistake", count: "none", lender: "Ada's mistake" } });
   const club = await addSpace(app, "association", "Example Club", ada);
   await ada.post(`${club}/access`, { form: { person: "guess", role: "contributor" } });
   await ada.post(`${club}/access/revoke`, { form: { person: await personalCode(ada) } });

@@ -35,6 +35,14 @@ The administrators then open it in the app and use **Access** to add contributor
 
 What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. Only administrators change anything else.
 
+### Lend and borrow gear
+
+Open an item and press **Lend** to record who takes how many of its pieces. Name someone by their personal code, which they find under **Associations and stashes**, or by name if they have no account. The item stays in your inventory, and **Lent gear** lists what is away by who has it. An association's administrators lend its gear in the same way.
+
+**Borrowed gear** lists what you have and others own. There you record that you returned it or handed it over, and gear that you borrowed from someone without an account. Nobody has to confirm any of this. If the loan has changed since you opened the page, Zaino saves nothing and keeps the recorded holder.
+
+Borrowing opens nothing else of the owner's. Whoever holds an association's gear without access to the association can see and return it, but not hand it over. This and accepting records without a confirmation are provisional.
+
 ### Connect an agent
 
 An agent is an MCP client on your computer that reads and changes the same records as you, with the same limits.

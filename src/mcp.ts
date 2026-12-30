@@ -9,20 +9,39 @@ import {
   changeCondition,
   conditions,
   confirmSighting,
+  countProblem,
   editItem,
   findItem,
   heaviestGrams,
   highestCount,
+  holderOf,
   listItems,
   longestText,
+  onHand,
   openPhoto,
   splitItem,
   totalWeight,
   type Item,
   type ItemEntry,
+  type Loan,
 } from "./inventory";
 import { readJpeg } from "./jpeg";
 import { addKit, editKit, findKit, listKits, readKitEntry } from "./kits";
+import {
+  addBorrowed,
+  findBorrowed,
+  groupByHolder,
+  handOver,
+  lend,
+  listBorrowed,
+  listSides,
+  onlyReturn,
+  readBorrower,
+  readNextHolder,
+  returnLoan,
+  unresolved,
+  type BorrowedGear,
+} from "./loans";
 import { addNote, editNote, findNote, listNotes, readNoteEntry, type LenderNote } from "./notes";
 import { requestChange, type SensitiveChange } from "./requests";
 import type { Person } from "./sessions";
@@ -55,8 +74,10 @@ const itemFields = {
   weightGrams: z.int().min(1).max(heaviestGrams).nullable().describe("The weight of one piece. null when it is unknown, never 0."),
   distinction,
   condition,
-  heldByOwner: z.boolean().describe("Whether the owner has the item. Only for the person's own items. false when it is unknown."),
-  location: fact.describe("Where the item is. null when it is unknown."),
+  heldByOwner: z
+    .boolean()
+    .describe("Whether the owner has the pieces that are not lent. Only for the person's own items. false when it is unknown."),
+  location: fact.describe("Where the pieces that are not lent are. null when it is unknown."),
 };
 const kitItems = z.array(z.string()).describe("The identifiers of all the items in the kit, each once");
 const version = z.string().describe("The version of the record that you read last. An older one changes nothing.");
@@ -117,6 +138,8 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     if (item?.lastChange !== version) refuse(changedSince("item"));
     const entry = { ...item, heldByOwner: item.holder !== null, photo: null, ...changes };
     refuseHolder(owner, entry);
+    const problem = countProblem(item, entry.count);
+    if (problem) refuse(problem);
     if (!(await editItem(env, owner, id, entry, changeOf(version)))) refuse(changedSince("item"));
     return readItem(owner, id);
   }
@@ -157,7 +180,8 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
   addTool("read_item", "Reads one item.", { item: z.string() }, async ({ item }) => readItem(await ownerOf("items", item), item));
 
   addTool("read_photo", "Shows the photo of an item.", { item: z.string() }, async ({ item }) => {
-    const photo = await openPhoto(env, await ownerOf("items", item), item);
+    const owner = await ownerOf("items", item);
+    const photo = await openPhoto(env, () => findItem(db, owner, item));
     return photo ? photo.arrayBuffer() : refuse("This item has no photo.");
   });
 
@@ -236,8 +260,84 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
       const newId = crypto.randomUUID();
       await splitItem(env, owner, item, { ...whole, ...difference, newId, pieces, seen: version });
       const split = await findItem(db, owner, newId);
-      if (!split) refuse("Nothing was split. Either the item changed after you read it, or no piece would have stayed. Read it again.");
+      if (!split) refuse("Nothing was split. Either the item changed after you read it, or no piece would have stayed, or too few are on hand. Read it again.");
       return describeItem(owner, split);
+    },
+  );
+
+  const recipient = {
+    person: z.string().trim().optional().describe("The personal code that whoever takes it sees in Zaino"),
+    name: z.string().optional().describe("Their name instead, if they have no account"),
+  };
+
+  addTool(
+    "list_lent",
+    "Lists the lent gear of a person or an association by who has it.",
+    { space: z.string() },
+    async ({ space }) =>
+      groupByHolder(await listItems(db, await openInventory(space))).map(({ holder, lent }) => ({
+        holder,
+        gear: lent.map(({ item, loan }) => ({ item: item.id, name: item.name, ...describeLoan(loan) })),
+      })),
+  );
+
+  addTool(
+    "lend_item",
+    "Records that someone took some of an item's pieces. The owner stays the same, and a loan has no time limit.",
+    { item: z.string(), version, pieces: itemFields.count, ...recipient },
+    async ({ item, version, pieces, ...form }) => {
+      const owner = toManage(await ownerOf("items", item));
+      const borrower = usable(await readBorrower(db, owner, form));
+      if (!(await lend(db, owner, item, { newId: crypto.randomUUID(), pieces, seen: version, recipient: borrower }))) {
+        refuse("Nothing was lent. Either the item changed after you read it, or fewer pieces are on hand. Read it again.");
+      }
+      return readItem(owner, item);
+    },
+  );
+
+  addTool("list_borrowed", "Lists the gear that the person has and others own.", {}, async () =>
+    (await listBorrowed(db, person)).map(describeBorrowed),
+  );
+
+  addTool("read_borrowed_photo", "Shows the photo of borrowed gear.", { loan: z.string() }, async ({ loan }) => {
+    const photo = await openPhoto(env, () => findBorrowed(db, person, loan));
+    return photo ? photo.arrayBuffer() : refuse(nothingToSee);
+  });
+
+  addTool(
+    "add_borrowed",
+    "Records gear that the person borrowed from someone without an account. Calling it twice records two loans.",
+    { name: itemFields.name, count: itemFields.count, owner: itemFields.name.describe("The name of the owner") },
+    async ({ name, count, owner }) => {
+      const id = crypto.randomUUID();
+      await addBorrowed(db, person, id, { gear: name, count, owner });
+      return describeBorrowed((await findBorrowed(db, person, id))!); // It was added just now.
+    },
+  );
+
+  addTool(
+    "hand_over",
+    "Records that the person gave borrowed gear to someone else, who is then responsible for its care and return.",
+    { loan: z.string(), version, ...recipient },
+    async ({ loan, version, ...form }) => {
+      const borrowed = (await findBorrowed(db, person, loan)) ?? refuse(nothingToSee);
+      if (borrowed.isReturnOnly) refuse(onlyReturn(borrowed));
+      const nextHolder = usable(await readNextHolder(db, person, form, borrowed));
+      if (!(await handOver(db, person, loan, nextHolder, changeOf(version)))) refuse(loanChanged);
+      return "Handed over. The person no longer sees this loan as theirs.";
+    },
+  );
+
+  addTool(
+    "return_loan",
+    "Records that the owner has lent gear again. Its holder and its owner can both do this.",
+    { loan: z.string(), version },
+    async ({ loan, version }) => {
+      const sides = await listSides(db, person, loan);
+      if (sides.length === 0) refuse(nothingToSee);
+      const side = sides.find(canManage) ?? refuse(onlyAdministrators);
+      if (!(await returnLoan(db, side, loan, changeOf(version)))) refuse(loanChanged);
+      return "Returned. The loan is closed.";
     },
   );
 
@@ -354,7 +454,10 @@ const usable = <Entry extends object>(entry: Entry | { problem: string }) => ("p
 
 const changeOf = (version: string) => ({ seen: version, change: crypto.randomUUID() });
 
-const changedSince = (record: "item" | "kit" | "note") => `Nothing was saved, because the ${record} changed after you read it. Read it again.`;
+const changedSince = (record: "item" | "kit" | "note" | "loan") =>
+  `Nothing was saved, because the ${record} changed after you read it. Read it again.`;
+
+const loanChanged = `${changedSince("loan")} ${unresolved}`;
 
 function describeItems(owner: Space, items: Item[]) {
   return { ...totalWeight(items), items: items.map((item) => describeItem(owner, item)) };
@@ -362,15 +465,30 @@ function describeItems(owner: Space, items: Item[]) {
 
 /** What an agent sees of an item. The key of its photo stays on the server. */
 function describeItem(owner: Space, item: Item) {
-  const { photoKey, lastCheckedAt, lastChange, ...facts } = item;
+  const { photoKey, lastCheckedAt, lastChange, loans, ...facts } = item;
   return {
     ...facts,
     owner: owner.name,
+    holder: holderOf(item),
+    onHand: onHand(item),
+    loans: loans.map(describeLoan),
     availability: availability(item),
-    lastChecked: lastCheckedAt && new Date(lastCheckedAt * 1000).toISOString(),
+    lastChecked: lastCheckedAt && moment(lastCheckedAt),
     hasPhoto: photoKey !== null,
     version: lastChange,
   };
 }
+
+/** What the owner's agents see of a loan, without the personal code of its holder. */
+function describeLoan({ id, holder, count, lentAt, lastChange }: Loan) {
+  return { id, holder, count, since: moment(lentAt), version: lastChange };
+}
+
+/** What the holder's agent sees of a loan. */
+function describeBorrowed({ photoKey, lentAt, lastChange, ownerId: _, isReturnOnly, ...facts }: BorrowedGear) {
+  return { ...facts, hasPhoto: photoKey !== null, since: moment(lentAt), canHandOver: !isReturnOnly, version: lastChange };
+}
+
+const moment = (seconds: number) => new Date(seconds * 1000).toISOString();
 
 const describeNote = ({ lastChange, ...note }: LenderNote) => ({ ...note, version: lastChange });

@@ -54,6 +54,8 @@ test("Ada connects an agent, which reads her phone edit and changes only the con
         distinction: null,
         condition: "good",
         holder: "Ada",
+        onHand: 1,
+        loans: [],
         location: "Example shelf",
         availability: "Available",
         lastChecked: lastChecked,

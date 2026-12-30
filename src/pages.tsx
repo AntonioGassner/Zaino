@@ -6,13 +6,17 @@ import {
   conditions,
   heaviestGrams,
   highestCount,
+  holderOf,
+  lentCount,
   longestText,
+  onHand,
   totalWeight,
   withoutPhoto,
   type Condition,
   type Item,
 } from "./inventory";
 import { chosenItems, type Kit } from "./kits";
+import { groupByHolder, type BorrowedGear } from "./loans";
 import type { LenderNote } from "./notes";
 import type { OpenRequest } from "./requests";
 import type { Person } from "./sessions";
@@ -89,6 +93,8 @@ export function InventoryPage({ person, owner, items }: { person: Person; owner:
       <nav>
         <a href={`${pathOf(owner)}/kits`}>Kits</a>
         <a href={`${pathOf(owner)}/notes`}>Lender notes</a>
+        <a href={`${pathOf(owner)}/lent`}>Lent gear</a>
+        {isOwn && <a href="/borrowed">Borrowed gear</a>}
         {isOwn && <a href="/spaces">Associations and stashes</a>}
         {isOwn && <a href="/agents">Agents</a>}
         {owner.role === "administrator" && <a href={`${pathOf(owner)}/access`}>Access</a>}
@@ -341,14 +347,189 @@ function ItemList({ items }: { items: Item[] }) {
 }
 
 function ItemSummary({ item }: { item: Item }) {
+  return <GearSummary gear={item} path={`/items/${item.id}`} loan={lentTo(item)} />;
+}
+
+/** `path` is the gear's page, and `loan` says who else has or owns it. */
+function GearSummary({ gear, path, loan }: { gear: Gear; path: string; loan?: string }) {
   return (
     <>
-      {item.photoKey ? <img class="thumbnail" src={photoPath(item)} alt="" loading="lazy" /> : <span class="thumbnail" />}
+      {gear.photoKey ? <img class="thumbnail" src={`${path}/photo`} alt="" loading="lazy" /> : <span class="thumbnail" />}
       <span class="name">
-        {item.name}
-        <small>{setsApart(item)}</small>
+        {gear.name}
+        <small>{[setsApart(gear), loan].filter(Boolean).join(" · ")}</small>
       </span>
-      <span class="weight">{weight(item)}</span>
+      <span class="weight">{weight(gear)}</span>
+    </>
+  );
+}
+
+/** Undefined when none of the item is lent. */
+function lentTo(item: Item) {
+  if (item.loans.length === 0) return undefined;
+  const holders = [...new Set(item.loans.map(({ holder }) => holder))].join(", ");
+  return item.count === 1 ? `Lent to ${holders}` : `${lentCount(item)} lent to ${holders}`;
+}
+
+export function LentPage({ person, owner, items }: { person: Person; owner: Space; items: Item[] }) {
+  const groups = groupByHolder(items);
+  return (
+    <Page title="Lent gear" personId={person.id}>
+      <InventoryLink owner={owner} />
+      <h1>Lent gear by holder</h1>
+      {groups.length === 0 && <p>Nothing is lent</p>}
+      {groups.map(({ holder, lent }) => (
+        <>
+          <h2>{holder}</h2>
+          <ul class="items">
+            {lent.map(({ item, loan }) => (
+              <li>
+                <a href={`/items/${item.id}`}>
+                  <GearSummary gear={{ ...item, count: loan.count }} path={`/items/${item.id}`} />
+                </a>
+                <small>
+                  Lent since <Day seconds={loan.lentAt} />
+                </small>
+              </li>
+            ))}
+          </ul>
+        </>
+      ))}
+    </Page>
+  );
+}
+
+export function BorrowedPage(props: {
+  person: Person;
+  borrowed: BorrowedGear[];
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, borrowed, typed, problem } = props;
+  return (
+    <Page title="Borrowed gear" personId={person.id}>
+      <InventoryLink />
+      <h1>Borrowed gear</h1>
+      <p>You have this gear and take care of it, but others own it.</p>
+      {borrowed.length === 0 && <p>You have not borrowed anything</p>}
+      <ul class="items">
+        {borrowed.map((loan) => (
+          <li>
+            <a href={`/loans/${loan.id}`}>
+              <GearSummary gear={loan} path={`/loans/${loan.id}`} loan={`Owner: ${loan.owner}`} />
+            </a>
+          </li>
+        ))}
+      </ul>
+      <h2>Borrowed from someone without an account</h2>
+      <p>Owners with an account record the loan themselves, and it then appears here.</p>
+      <form method="post" action="/borrowed" autocomplete="off">
+        <NewRecordFields owner={personalSpace(person)} />
+        {problem && <p role="alert">{problem}</p>}
+        <label>
+          What you borrowed
+          <input name="name" value={text(typed?.name)} required maxlength={longestText} />
+        </label>
+        <label>
+          How many pieces
+          <input name="count" value={text(typed?.count ?? "1")} type="number" min="1" max={highestCount} required />
+        </label>
+        <label>
+          Owner
+          <input name="lender" value={text(typed?.lender)} required maxlength={longestText} />
+        </label>
+        <button>Record it</button>
+      </form>
+    </Page>
+  );
+}
+
+/** What the holder sees of a loan. */
+export function LoanPage(props: { person: Person; loan: BorrowedGear; typed?: Record<string, unknown>; problem?: string }) {
+  const { person, loan, typed, problem } = props;
+  return (
+    <Page title={loan.name} personId={person.id}>
+      <InventoryLink>
+        <a href="/borrowed">Borrowed gear</a>
+      </InventoryLink>
+      <h1>{loan.name}</h1>
+      {problem && <p role="alert">{problem}</p>}
+      {loan.photoKey && <img class="photo" src={`/loans/${loan.id}/photo`} alt={`Photo of ${loan.name}`} />}
+      <dl>
+        <dt>Owner</dt>
+        <dd>{loan.owner}</dd>
+        <dt>Last recorded holder</dt>
+        <dd>{person.name}</dd>
+        <dt>Lent since</dt>
+        <dd>
+          <Day seconds={loan.lentAt} />
+        </dd>
+        <dt>Condition</dt>
+        <dd>{loan.condition ? conditionNames[loan.condition] : "Unknown"}</dd>
+        <PieceFacts gear={loan} />
+      </dl>
+      <form method="post" action={`/loans/${loan.id}/return`}>
+        <ChangeFields seen={loan.lastChange} />
+        <button>Record its return</button>
+      </form>
+      {!loan.isReturnOnly && (
+        <>
+          <h2>Give it to someone else</h2>
+          <p>They become responsible for its care and return, and you no longer see it here.</p>
+          <form method="post" action={`/loans/${loan.id}/handover`} autocomplete="off">
+            <ChangeFields seen={typed ? typed.seen : loan.lastChange} />
+            <RecipientFields typed={typed} />
+            <button>Hand over</button>
+          </form>
+        </>
+      )}
+    </Page>
+  );
+}
+
+/** Where the owner of the item records that someone takes some of it. */
+export function LendPage(props: {
+  person: Person;
+  owner: Space;
+  item: Item;
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, owner, item, typed, problem } = props;
+  return (
+    <Page title={`Lend ${item.name}`} personId={person.id}>
+      <InventoryLink owner={owner}>
+        <a href={`/items/${item.id}`}>{item.name}</a>
+      </InventoryLink>
+      <h1>Lend {item.name}</h1>
+      <p>{owner.name} still owns it. Whoever takes it is responsible for its care and return, for as long as the loan lasts.</p>
+      <form method="post" action={`/items/${item.id}/lend`} autocomplete="off">
+        <input type="hidden" name="id" value={crypto.randomUUID()} />
+        <SeenField seen={typed ? typed.seen : item.lastChange} />
+        {problem && <p role="alert">{problem}</p>}
+        <label>
+          How many of the {onHand(item)} on hand
+          <input name="pieces" value={text(typed?.pieces ?? "1")} type="number" min="1" max={onHand(item)} required />
+        </label>
+        <RecipientFields typed={typed} />
+        <button>Lend</button>
+      </form>
+    </Page>
+  );
+}
+
+/** Who takes gear. */
+function RecipientFields({ typed }: { typed?: Record<string, unknown> }) {
+  return (
+    <>
+      <label>
+        Personal code of whoever takes it
+        <input name="person" value={text(typed?.person)} placeholder="From their Associations and stashes page" />
+      </label>
+      <label>
+        Or their name, if they have no account
+        <input name="name" value={text(typed?.name)} maxlength={longestText} />
+      </label>
     </>
   );
 }
@@ -410,45 +591,65 @@ export function ItemPage(props: {
     location: item.location,
     seen: item.lastChange,
   };
+  const mostToSplit = Math.min(item.count - 1, onHand(item));
   return (
     <Page title={item.name} personId={person.id}>
       <InventoryLink owner={owner} />
       <h1>{item.name}</h1>
       {problem && <p role="alert">{problem}</p>}
-      {item.photoKey && <img class="photo" src={photoPath(item)} alt={`Photo of ${item.name}`} />}
+      {item.photoKey && <img class="photo" src={`/items/${item.id}/photo`} alt={`Photo of ${item.name}`} />}
       <dl>
         <dt>Owner</dt>
         <dd>{owner.name}</dd>
         <dt>Last recorded holder</dt>
-        <dd>{item.holder ?? "Unknown"}</dd>
+        <dd>{holderOf(item) ?? "Unknown"}</dd>
         <dt>Location</dt>
-        <dd>{item.location ?? "Unknown"}</dd>
+        <dd>
+          {item.location ?? "Unknown"}
+          {item.location && onHand(item) === 0 && ", when it is not lent"}
+        </dd>
         <dt>Condition</dt>
         <dd>{item.condition ? conditionNames[item.condition] : "Unknown"}</dd>
         <dt>Availability</dt>
-        <dd>{availability(item)}</dd>
+        <dd>
+          {availability(item)}
+          {availability(item) === "Available" && item.loans.length > 0 && `, ${onHand(item)} of ${item.count}`}
+        </dd>
         <dt>Last checked</dt>
         <dd>{item.lastCheckedAt ? <Day seconds={item.lastCheckedAt} /> : "No sighting confirmed"}</dd>
-        {item.distinction && (
-          <>
-            <dt>Sets it apart</dt>
-            <dd>{item.distinction}</dd>
-          </>
-        )}
-        <dt>Count</dt>
-        <dd>{item.count}</dd>
-        <dt>Weight</dt>
-        <dd>
-          {item.count > 1 && item.weightGrams !== null && `${item.weightGrams} g each, `}
-          {weight(item)}
-          {item.count > 1 && item.weightGrams !== null && " together"}
-        </dd>
+        <PieceFacts gear={item} loan={item.loans.length > 0 && `, ${onHand(item)} on hand and ${lentCount(item)} lent`} />
       </dl>
+      {item.loans.length > 0 && (
+        <>
+          <h2>Lent</h2>
+          <ul class="items">
+            {item.loans.map(({ id, count, holder, lentAt, lastChange }) => (
+              <li>
+                {holder}
+                <small>
+                  {count} of {item.count} since <Day seconds={lentAt} />
+                </small>
+                {canManage(owner) && (
+                  <form method="post" action={`/items/${item.id}/loans/${id}/return`}>
+                    <ChangeFields seen={lastChange} />
+                    <button class="quiet">Record return from {holder}</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {canManage(owner) && onHand(item) > 0 && (
+        <a class="button" href={`/items/${item.id}/lend`}>
+          Lend
+        </a>
+      )}
       <form method="post" action={`/items/${item.id}/sighting`}>
         <SeenField seen={item.lastChange} />
         <button class="quiet">I have just seen it and its details are right</button>
       </form>
-      {canManage(owner) && item.count > 1 && (
+      {canManage(owner) && mostToSplit > 0 && (
         <>
           <h2>Split off pieces</h2>
           <form method="post" action={`/items/${item.id}/split`} autocomplete="off">
@@ -456,7 +657,7 @@ export function ItemPage(props: {
             <SeenField seen={item.lastChange} />
             <label>
               How many to split off
-              <input name="pieces" value="1" type="number" min="1" max={item.count - 1} required />
+              <input name="pieces" value="1" type="number" min="1" max={mostToSplit} required />
             </label>
             <DifferenceFields typed={item} />
             <button>Split off</button>
@@ -466,7 +667,7 @@ export function ItemPage(props: {
       {canManage(owner) ? (
         <>
           <h2>Edit item</h2>
-          <ItemForm action={`/items/${item.id}`} owner={owner} typed={typed} button="Save changes">
+          <ItemForm action={`/items/${item.id}`} owner={owner} item={item} typed={typed} button="Save changes">
             <ChangeFields seen={typed.seen} />
           </ItemForm>
         </>
@@ -496,6 +697,31 @@ export function ItemPage(props: {
         </>
       )}
     </Page>
+  );
+}
+
+function PieceFacts({ gear, loan }: { gear: Gear; loan?: string | false }) {
+  const { count, weightGrams, distinction } = gear;
+  return (
+    <>
+      {distinction && (
+        <>
+          <dt>Sets it apart</dt>
+          <dd>{distinction}</dd>
+        </>
+      )}
+      <dt>Count</dt>
+      <dd>
+        {count}
+        {loan}
+      </dd>
+      <dt>Weight</dt>
+      <dd>
+        {count > 1 && weightGrams !== null && `${weightGrams} g each, `}
+        {weight(gear)}
+        {count > 1 && weightGrams !== null && " together"}
+      </dd>
+    </>
   );
 }
 
@@ -736,12 +962,15 @@ interface TypedItem {
 function ItemForm(props: {
   action: string;
   owner: Space;
+  /** The item to edit. Leave it out for a new one. */
+  item?: Item;
   typed?: TypedItem;
   problem?: string;
   button: string;
   children?: Child;
 }) {
-  const { action, owner, typed, problem, button, children } = props;
+  const { action, owner, item, typed, problem, button, children } = props;
+  const isLent = item !== undefined && item.loans.length > 0;
   return (
     // Browsers would otherwise suggest what one person typed to the next person on the same phone.
     <form method="post" action={action} enctype="multipart/form-data" autocomplete="off">
@@ -766,7 +995,7 @@ function ItemForm(props: {
       <DifferenceFields typed={typed} />
       {owner.kind === "personal" && (
         <label>
-          Who has it
+          {isLent ? "Who has the pieces that are not lent" : "Who has it"}
           <select name="holder">
             <option value="">Unknown</option>
             <option value="owner" selected={typed?.holder === "owner"}>
@@ -776,7 +1005,7 @@ function ItemForm(props: {
         </label>
       )}
       <label>
-        Where it is
+        {isLent ? "Where it is when it is not lent" : "Where it is"}
         <input name="location" value={text(typed?.location)} maxlength={longestText} placeholder="Leave empty if unknown" />
       </label>
       <label>
@@ -842,8 +1071,11 @@ function ConditionField({ label, chosen }: { label: string; chosen: unknown }) {
 
 const conditionNames: Record<Condition, string> = { good: "Good", worn: "Worn", broken: "Broken", spoiled: "Spoiled" };
 
-/** What tells the item apart from others with the same name. */
-function setsApart({ count, distinction, condition }: Item) {
+/** What pages show of pieces that belong together, whether the person owns or borrows them. */
+type Gear = Pick<Item, "name" | "count" | "weightGrams" | "distinction" | "condition" | "photoKey">;
+
+/** What tells the gear apart from other gear with the same name. */
+function setsApart({ count, distinction, condition }: Gear) {
   return [count > 1 && `${count} pieces`, distinction, condition && conditionNames[condition]].filter(Boolean).join(" · ");
 }
 
@@ -857,16 +1089,12 @@ function Day({ seconds }: { seconds: number }) {
   );
 }
 
-function photoPath({ id }: Item) {
-  return `/items/${id}/photo`;
-}
-
 function text(field: unknown) {
   return typeof field === "string" ? field : "";
 }
 
-/** The weight of all the item's pieces. */
-function weight({ count, weightGrams }: Item) {
+/** The weight of all the pieces. */
+function weight({ count, weightGrams }: Gear) {
   return weightGrams === null ? "Unknown weight" : `${count * weightGrams} g`;
 }
 

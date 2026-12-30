@@ -170,6 +170,15 @@ export async function addItemDirectly(
   return new URL(added.url()).pathname;
 }
 
+/** Lends pieces of the item to the person with this code or this name, and returns the path of the loan for its holder. */
+export async function lendDirectly(owner: APIRequestContext, item: string, holder: { person: string } | { name: string }, pieces = "1") {
+  const opened = await openForm(owner, `${item}/lend`);
+  const lent = await owner.post(`${item}/lend`, { form: { ...opened, person: "", name: "", ...holder, pieces } });
+  expect(lent.status()).toBe(200);
+  expect(new URL(lent.url()).pathname).toBe(item);
+  return `/loans/${opened.id}`;
+}
+
 /** Makes a kit of the items at these paths, as `addItemDirectly` adds an item. */
 export async function addKitDirectly(person: APIRequestContext, name: string, items: string[], association = "") {
   const form = new URLSearchParams({ ...(await openForm(person, `${association}/kits/new`)), name });

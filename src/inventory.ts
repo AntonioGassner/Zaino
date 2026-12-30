@@ -20,27 +20,43 @@ export interface ItemDetails extends Difference {
   count: number;
   /** The weight of one piece. null when nobody has recorded it. */
   weightGrams: number | null;
-  /** null when it is unknown. */
+  /** Where the pieces that are not lent are. null when it is unknown. */
   location: string | null;
 }
 
 /** What someone entered in the item form. */
 export interface ItemEntry extends ItemDetails {
-  /** Whether the owner has the item. Otherwise its holder is unknown, as it always is for an association's item. */
+  /** Whether the owner has the pieces that are not lent. Otherwise their holder is unknown, as it always is for an association's. */
   heldByOwner: boolean;
   /** A JPEG image, or null when nobody chose one. */
   photo: ArrayBuffer | null;
+}
+
+/** Pieces of an item that someone other than its owner has. */
+export interface Loan {
+  id: string;
+  count: number;
+  /** null when the holder has no account. */
+  holderId: string | null;
+  /** The name of the holder. */
+  holder: string;
+  /** When the loan began, in seconds since 1970. */
+  lentAt: number;
+  /** The `change` of the form that last changed the loan, or empty when none has. */
+  lastChange: string;
 }
 
 export interface Item extends ItemDetails {
   id: string;
   /** null while the item has no photo. Keep it on the server, because it can open the photo without signing in. */
   photoKey: string | null;
-  /** The name of the last recorded holder. null when it is unknown. */
+  /** The name of the last recorded holder of the pieces that are not lent. null when it is unknown. */
   holder: string | null;
+  /** The outstanding loans, the oldest first. */
+  loans: Loan[];
   /** When someone last confirmed a sighting, in seconds since 1970. null when nobody has. */
   lastCheckedAt: number | null;
-  /** The `change` of the form that last changed the item, or empty when none has. */
+  /** The `change` of the form that last changed the item or one of its loans, or empty when none has. */
   lastChange: string;
 }
 
@@ -59,7 +75,20 @@ const largestPhotoBytes = 10_000_000;
 
 const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, condition, location,
   (SELECT name FROM people WHERE id = holder_id) AS holder, last_checked_at AS lastCheckedAt, last_change AS lastChange,
-  photo_key AS photoKey`;
+  photo_key AS photoKey,
+  (SELECT json_group_array(json_object('id', loans.id, 'count', loans.count, 'holderId', holder_id,
+      'holder', coalesce(holder_name, people.name), 'lentAt', lent_at, 'lastChange', loans.last_change) ORDER BY lent_at, loans.rowid)
+    FROM loans LEFT JOIN people ON people.id = loans.holder_id WHERE item_id = items.id AND returned_at IS NULL) AS loans`;
+
+type ItemRow = Omit<Item, "loans"> & { loans: string };
+
+function readRow<Row extends ItemRow>(row: Row) {
+  const loans: Loan[] = JSON.parse(row.loans);
+  return { ...row, loans };
+}
+
+/** How many pieces of a row of `items` are lent. */
+export const lentPieces = "(SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)";
 
 /** The usable content of an item form for this owner, or what its sender needs to correct. */
 export async function readItemEntry(owner: Space, form: Record<string, unknown>): Promise<ItemEntry | { problem: string }> {
@@ -79,7 +108,7 @@ async function readPhoto(field: unknown): Promise<ArrayBuffer | { problem: strin
 function readItemDetails(owner: Space, form: Record<string, unknown>): Omit<ItemEntry, "photo"> | { problem: string } {
   const name = readText(form.name);
   if (!name) return { problem: `Give the item a name of up to ${longestText} characters.` };
-  const count = readWholeNumber(form.count, highestCount);
+  const count = readPieces(form.count);
   if (count === null) return { problem: `Give the number of pieces as a whole number from 1 to ${highestCount}.` };
   const weightGrams = readWholeNumber(form.weight, heaviestGrams);
   if (weightGrams === null && readText(form.weight) !== "") {
@@ -104,7 +133,7 @@ interface SplitEntry extends Difference, Pick<Change, "seen"> {
 /** The usable content of a submitted split form, or what its sender needs to correct. */
 export function readSplitEntry(form: Record<string, unknown>): SplitEntry | { problem: string } {
   if (!isNewId(form.id) || typeof form.seen !== "string") return { problem: "Open the item again to split it." };
-  const pieces = readWholeNumber(form.pieces, highestCount);
+  const pieces = readPieces(form.pieces);
   if (pieces === null) return { problem: "Give the number of pieces to split off as a whole number." };
   const difference = readDifference(form);
   return "problem" in difference ? difference : { newId: form.id, seen: form.seen, pieces, ...difference };
@@ -129,6 +158,9 @@ export function readText(field: unknown) {
   return text === undefined || text.length > longestText ? undefined : text;
 }
 
+/** null unless the field is a number of pieces that an item can have. */
+export const readPieces = (field: unknown) => readWholeNumber(field, highestCount);
+
 /** null unless the field is a whole number from 1 to `highest`. */
 function readWholeNumber(field: unknown, highest: number) {
   const number = typeof field === "string" && /^\s*\d+\s*$/.test(field) ? Number(field) : 0;
@@ -148,13 +180,40 @@ export async function listItems(db: D1Database, owner: Space) {
   const { results } = await db
     .prepare(`SELECT ${itemColumns} FROM items WHERE owner_id = ? ORDER BY name COLLATE NOCASE, id`)
     .bind(owner.id)
-    .all<Item>();
-  return results;
+    .all<ItemRow>();
+  return results.map(readRow);
 }
 
-/** Whether the owner can use the item now. An unknown fact leaves that open, unless the condition already rules it out. */
-export function availability({ condition, holder, location }: Item) {
-  if (condition === "broken" || condition === "spoiled") return "Unavailable";
+export function lentCount({ loans }: Item) {
+  return loans.reduce((total, { count }) => total + count, 0);
+}
+
+/** How many pieces are not lent. */
+export function onHand(item: Item) {
+  return item.count - lentCount(item);
+}
+
+/** Why the item cannot stand for only this many pieces. null when it can. */
+export function countProblem(item: Item, count: number) {
+  const lent = lentCount(item);
+  return count < lent ? `${lent} ${lent === 1 ? "piece is" : "pieces are"} lent, so the count cannot be lower than that.` : null;
+}
+
+/** The name of the last recorded holder, or how many pieces each one has. null when it is unknown. */
+export function holderOf(item: Item) {
+  const kept = onHand(item) > 0 ? [{ holder: item.holder, count: onHand(item) }] : [];
+  const shares = [...kept, ...item.loans];
+  if (shares.length === 1) return shares[0].holder;
+  return shares.map(({ holder, count }) => `${holder ?? "Unknown"}: ${count}`).join(", ");
+}
+
+/**
+ * Whether the owner can now use the pieces that are not lent. An unknown fact leaves that open, unless the condition
+ * already rules it out.
+ */
+export function availability(item: Item) {
+  const { condition, holder, location } = item;
+  if (condition === "broken" || condition === "spoiled" || onHand(item) === 0) return "Unavailable";
   return condition && holder && location ? "Available" : "Unknown";
 }
 
@@ -192,7 +251,8 @@ function editableColumns(owner: Space, entry: ItemEntry) {
 
 /** null when the item does not exist or belongs to someone else. */
 export async function findItem(db: D1Database, owner: Space, id: string) {
-  return db.prepare(`SELECT ${itemColumns} FROM items WHERE id = ? AND owner_id = ?`).bind(id, owner.id).first<Item>();
+  const row = await db.prepare(`SELECT ${itemColumns} FROM items WHERE id = ? AND owner_id = ?`).bind(id, owner.id).first<ItemRow>();
+  return row && readRow(row);
 }
 
 /** The items with these identifiers in any of the owners' inventories. */
@@ -203,21 +263,21 @@ export async function findItems(db: D1Database, owners: Space[], ids: string[]) 
        WHERE id IN (SELECT value FROM json_each(?)) AND owner_id IN (SELECT value FROM json_each(?))`,
     )
     .bind(JSON.stringify(ids), JSON.stringify(owners.map(({ id }) => id)))
-    .all<Item & { ownerId: string }>();
-  return results;
+    .all<ItemRow & { ownerId: string }>();
+  return results.map(readRow);
 }
 
-/** null when there is no such item, it belongs to someone else or it has no photo. */
-export async function openPhoto(env: Env, owner: Space, id: string) {
+/** null when `find` finds nothing that the person can see, or something without a photo. */
+export async function openPhoto(env: Env, find: () => Promise<Pick<Item, "photoKey"> | null>) {
   let missing: string | undefined;
   for (;;) {
-    const item = await findItem(env.DB, owner, id);
-    if (!item?.photoKey) return null;
-    if (item.photoKey === missing) throw new LoggableFailure("The item's photo is missing from storage");
-    const photo = await env.PHOTOS.get(item.photoKey);
+    const gear = await find();
+    if (!gear?.photoKey) return null;
+    if (gear.photoKey === missing) throw new LoggableFailure("The item's photo is missing from storage");
+    const photo = await env.PHOTOS.get(gear.photoKey);
     if (photo) return photo;
     // Someone may have replaced the photo since the item was read, so look for the new one.
-    missing = item.photoKey;
+    missing = gear.photoKey;
   }
 }
 
@@ -279,17 +339,18 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
 
 /**
  * Makes some of the item's pieces an item of their own, in the same kits and with a copy of the photo. It keeps the last
- * checked date, because splitting is not a sighting. Changes nothing if no piece would be left, the new identifier is
- * taken or the item has changed since the form was opened, so a form that is sent twice splits once.
+ * checked date, because splitting is not a sighting. Changes nothing if no piece would be left, too few are on hand, the
+ * new identifier is taken or the item has changed since the form was opened, so a form that is sent twice splits once.
  */
 export async function splitItem(env: Env, owner: Space, id: string, entry: SplitEntry) {
-  const photo = await openPhoto(env, owner, id);
+  const photo = await openPhoto(env, () => findItem(env.DB, owner, id));
   await savePhoto(env, photo && (await photo.arrayBuffer()), async (photoKey) => {
     // changes() makes the insert depend on whether the update took the pieces away.
     const [, split] = await env.DB.batch([
       env.DB.prepare(
         `UPDATE items SET count = count - ?1, last_change = ?4
-         WHERE id = ?2 AND owner_id = ?3 AND last_change = ?5 AND count > ?1 AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
+         WHERE id = ?2 AND owner_id = ?3 AND last_change = ?5 AND count > ?1 AND count - ${lentPieces} >= ?1
+           AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
       ).bind(entry.pieces, id, owner.id, entry.newId, entry.seen),
       env.DB.prepare(
         `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, holder_id, location,

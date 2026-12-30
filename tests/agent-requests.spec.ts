@@ -238,9 +238,9 @@ test("Cy's agent checks club gear and reads its notes, but manages nothing until
     ]),
     ["correct_owner", { item: ids.item, version: worn.version, owner: idOf(other) }],
   ];
-  const contributed = ["list_items", "list_kits", "list_notes", "read_item", "read_photo", "read_kit", "change_condition", "confirm_sighting"];
+  const contributed = ["list_items", "list_lent", "list_kits", "list_notes", "read_item", "read_photo", "read_kit", "change_condition", "confirm_sighting"];
   const managed = [...calls.filter(([tool]) => !contributed.includes(tool)), ...sensitive];
-  expect(managed).toHaveLength(16);
+  expect(managed).toHaveLength(17);
   for (const [tool, input] of managed) {
     expect(await refusal(agent, tool, input), tool).toBe("Only an administrator can do this. Nothing was changed.");
   }

@@ -38,9 +38,10 @@ export async function refusal(agent: Client, tool: string, input: Record<string,
   return text;
 }
 
-/** The photo that the tool answers with. */
-export async function readPhoto(agent: Client, item: string) {
-  const { content } = await agent.callTool({ name: "read_photo", arguments: { item } });
+/** The photo of an item, or of gear that the agent's person has borrowed. */
+export async function readPhoto(agent: Client, id: string, tool: "read_photo" | "read_borrowed_photo" = "read_photo") {
+  const input = tool === "read_photo" ? { item: id } : { loan: id };
+  const { content } = await agent.callTool({ name: tool, arguments: input });
   const [answer] = content;
   if (answer.type !== "image") throw new Error(JSON.stringify(answer));
   expect(answer.mimeType).toBe("image/jpeg");
@@ -59,7 +60,7 @@ interface Records {
 export function recordCalls({ space, item, kit, note }: Records, version = ""): [tool: string, input: Record<string, unknown>][] {
   const jpeg = redPhoto.buffer.toString("base64");
   return [
-    ...["list_items", "list_kits", "list_notes"].map((tool): [string, Record<string, unknown>] => [tool, { space }]),
+    ...["list_items", "list_lent", "list_kits", "list_notes"].map((tool): [string, Record<string, unknown>] => [tool, { space }]),
     ["read_item", { item }],
     ["read_photo", { item }],
     ["read_kit", { kit }],
@@ -69,6 +70,7 @@ export function recordCalls({ space, item, kit, note }: Records, version = ""): 
     ["change_condition", { item, version, condition: "broken" }],
     ["confirm_sighting", { item, version }],
     ["split_item", { item, version, pieces: 1 }],
+    ["lend_item", { item, version, pieces: 1, name: "Taken" }],
     ["add_kit", { space, name: "Taken", items: [item] }],
     ["update_kit", { kit, version, name: "Taken", items: [] }],
     ["add_note", { space, lender: "Taken", gear: "Taken" }],

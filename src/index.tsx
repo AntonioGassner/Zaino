@@ -14,6 +14,7 @@ import {
   changeCondition,
   confirmSighting,
   correctOwner,
+  countProblem,
   editItem,
   findItem,
   isChange,
@@ -23,22 +24,40 @@ import {
   openPhoto,
   readCondition,
   readItemEntry,
+  readPieces,
   readSplitEntry,
   readText,
   splitItem,
   withoutPhoto,
 } from "./inventory";
 import { addKit, editKit, findKit, listKits, readKitEntry } from "./kits";
+import {
+  addBorrowed,
+  findBorrowed,
+  handOver,
+  lend,
+  listBorrowed,
+  onlyReturn,
+  readBorrowedEntry,
+  readBorrower,
+  readNextHolder,
+  returnLoan,
+  unresolved,
+} from "./loans";
 import { serveAgent } from "./mcp";
 import { addNote, editNote, findNote, listNotes, readNoteEntry } from "./notes";
 import {
   AccessPage,
   AgentKeyPage,
   AgentsPage,
+  BorrowedPage,
   InventoryPage,
   ItemPage,
   KitPage,
   KitsPage,
+  LendPage,
+  LentPage,
+  LoanPage,
   MessagePage,
   NewItemPage,
   NewKitPage,
@@ -116,6 +135,9 @@ const requirePerson: MiddlewareHandler<App> = async (c, next) => {
   await next();
 };
 app.use("/items/*", requirePerson);
+app.use("/lent", requirePerson);
+app.use("/borrowed", requirePerson);
+app.use("/loans/*", requirePerson);
 app.use("/kits/*", requirePerson);
 app.use("/notes/*", requirePerson);
 app.use("/spaces/*", requirePerson);
@@ -179,11 +201,8 @@ app.on("GET", ["/items/without-photo", "/spaces/:space/items/without-photo"], op
 app.get("/items/:id", openOwnerOf("items"), (c) => showItem(c));
 
 app.get("/items/:id/photo", openOwnerOf("items"), async (c) => {
-  // A tab with only the image could not stop showing it when someone else signs in. The item's page does.
-  if (c.req.header("Sec-Fetch-Dest") === "document") return c.redirect(`/items/${c.req.param("id")}`, 303);
-  const photo = await openPhoto(c.env, c.var.space, c.req.param("id"));
-  if (!photo) return c.notFound();
-  return c.body(photo.body, 200, { "Content-Type": "image/jpeg" });
+  const id = c.req.param("id");
+  return showPhoto(c, `/items/${id}`, () => findItem(c.env.DB, c.var.space, id));
 });
 
 app.post("/items/:id", openOwnerOf("items"), requireManager, async (c) => {
@@ -191,6 +210,9 @@ app.post("/items/:id", openOwnerOf("items"), requireManager, async (c) => {
   const form = await c.req.parseBody();
   const entry = await readItemEntry(c.var.space, form);
   if ("problem" in entry) return showItem(c, 400, entry.problem, form);
+  const item = await findItem(c.env.DB, c.var.space, id);
+  const problem = item && countProblem(item, entry.count);
+  if (problem) return showItem(c, 400, problem, form);
   if (isChange(form) && (await editItem(c.env, c.var.space, id, entry, form))) return c.redirect(`/items/${id}`, 303);
   // What was typed is not filled in again, because the other fields would undo the newer change.
   return showItem(c, 409, `${changedSince("item")} Also choose a new photo again if you had one.`);
@@ -223,7 +245,8 @@ app.post("/items/:id/split", openOwnerOf("items"), requireManager, async (c) => 
   if ("problem" in entry) return c.html(<MessagePage title="Nothing was split" text={entry.problem} />, 400);
   await splitItem(c.env, space, c.req.param("id"), entry);
   if (await findItem(c.env.DB, space, entry.newId)) return c.redirect(`/items/${entry.newId}`, 303);
-  const problem = "Either the item changed after you opened its page, or no piece would have stayed. Open the item again.";
+  const problem =
+    "Either the item changed after you opened its page, or no piece would have stayed, or too few are on hand. Open the item again.";
   return c.html(<MessagePage title="Nothing was split" text={problem} />, 409);
 });
 
@@ -232,6 +255,70 @@ app.post("/items/:id/sighting", openOwnerOf("items"), async (c) => {
   const { seen } = await c.req.parseBody();
   if (typeof seen === "string" && (await confirmSighting(c.env.DB, c.var.space, id, seen))) return c.redirect(`/items/${id}`, 303);
   return showItem(c, 409, changedSince("item"));
+});
+
+app.get("/items/:id/lend", openOwnerOf("items"), requireManager, (c) => showLendForm(c));
+
+app.post("/items/:id/lend", openOwnerOf("items"), requireManager, async (c) => {
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const pieces = readPieces(form.pieces);
+  if (pieces === null) return showLendForm(c, "Give the number of pieces to lend as a whole number.", form);
+  const recipient = await readBorrower(c.env.DB, c.var.space, form);
+  if ("problem" in recipient) return showLendForm(c, recipient.problem, form);
+  const { id: newId, seen } = form;
+  if (isNewId(newId) && typeof seen === "string" && (await lend(c.env.DB, c.var.space, id, { newId, pieces, seen, recipient }))) {
+    return c.redirect(`/items/${id}`, 303);
+  }
+  const problem = "Either the item changed after you opened this form, or fewer pieces are on hand. Open the item again.";
+  return c.html(<MessagePage title="Nothing was lent" text={problem} />, 409);
+});
+
+app.post("/items/:id/loans/:loan/return", openOwnerOf("items"), requireManager, async (c) => {
+  const form = await c.req.parseBody();
+  const isReturned = isChange(form) && (await returnLoan(c.env.DB, c.var.space, c.req.param("loan"), form));
+  return isReturned ? c.redirect(`/items/${c.req.param("id")}`, 303) : showItem(c, 409, loanChanged);
+});
+
+app.on("GET", ["/lent", "/spaces/:space/lent"], openInventory, async (c) => {
+  const { person, space } = c.var;
+  return c.html(<LentPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
+});
+
+app.get("/borrowed", (c) => showBorrowed(c));
+
+app.post("/borrowed", openNewOwner, async (c) => {
+  const form = await c.req.parseBody();
+  const entry = readBorrowedEntry(form);
+  if ("problem" in entry) return showBorrowed(c, entry.problem, form);
+  await addBorrowed(c.env.DB, c.var.person, c.var.newId, entry);
+  return c.redirect("/borrowed", 303);
+});
+
+app.get("/loans/:id", (c) => showLoan(c));
+
+app.get("/loans/:id/photo", (c) => {
+  const id = c.req.param("id");
+  return showPhoto(c, `/loans/${id}`, () => findBorrowed(c.env.DB, c.var.person, id));
+});
+
+app.post("/loans/:id/handover", async (c) => {
+  const { person } = c.var;
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const loan = await findBorrowed(c.env.DB, person, id);
+  if (loan?.isReturnOnly) return showLoan(c, 403, onlyReturn(loan));
+  const recipient = await readNextHolder(c.env.DB, person, form, loan);
+  if ("problem" in recipient) return showLoan(c, 400, recipient.problem, form);
+  // Without a loan, the same form may already have ended the person's access to it.
+  const isHandedOver = isChange(form) && (await handOver(c.env.DB, person, id, recipient, form));
+  return isHandedOver ? c.redirect("/borrowed", 303) : showLoan(c, 409, loanChanged);
+});
+
+app.post("/loans/:id/return", async (c) => {
+  const form = await c.req.parseBody();
+  const isReturned = isChange(form) && (await returnLoan(c.env.DB, c.var.person, c.req.param("id"), form));
+  return isReturned ? c.redirect("/borrowed", 303) : showLoan(c, 409, loanChanged);
 });
 
 app.on("GET", ["/kits", "/spaces/:space/kits"], openInventory, async (c) => {
@@ -433,6 +520,8 @@ app.notFound((c) => c.html(<MessagePage title="Not found" text={nothingToSee} />
 const changedSince = (record: "item" | "kit" | "note") =>
   `Nothing was saved, because the ${record} changed after you opened this page. You see it as it is now. Make your change again.`;
 
+const loanChanged = `Nothing was saved, because the loan changed after you opened this page. You see it as it is now. ${unresolved}`;
+
 /** The space that the path names, which is the person's own unless it names another one. */
 async function findSpaceInPath(c: Context<App>) {
   const id = c.req.param("space");
@@ -450,6 +539,35 @@ async function showItem(c: Context<App>, status: 200 | 400 | 409 = 200, problem?
     <ItemPage person={person} owner={space} otherOwners={others} item={item} typed={typed} problem={problem} />,
     status,
   );
+}
+
+async function showLendForm(c: Context<App>, problem?: string, typed?: Record<string, unknown>) {
+  const { person, space } = c.var;
+  const item = await findItem(c.env.DB, space, c.req.param("id")!);
+  if (!item) return c.notFound();
+  return c.html(<LendPage person={person} owner={space} item={item} typed={typed} problem={problem} />, problem ? 400 : 200);
+}
+
+async function showBorrowed(c: Context<App>, problem?: string, typed?: Record<string, unknown>) {
+  const { person } = c.var;
+  const borrowed = await listBorrowed(c.env.DB, person);
+  return c.html(<BorrowedPage person={person} borrowed={borrowed} typed={typed} problem={problem} />, problem ? 400 : 200);
+}
+
+/** Shows the holder the loan in the path as it is now. */
+async function showLoan(c: Context<App>, status: 200 | 400 | 403 | 409 = 200, problem?: string, typed?: Record<string, unknown>) {
+  const loan = await findBorrowed(c.env.DB, c.var.person, c.req.param("id")!);
+  if (!loan) return c.notFound();
+  return c.html(<LoanPage person={c.var.person} loan={loan} typed={typed} problem={problem} />, status);
+}
+
+/** Answers with the photo of what `find` finds, which `page` shows. */
+async function showPhoto(c: Context<App>, page: string, find: Parameters<typeof openPhoto>[1]) {
+  // A tab with only the image could not stop showing it when someone else signs in. The page does.
+  if (c.req.header("Sec-Fetch-Dest") === "document") return c.redirect(page, 303);
+  const photo = await openPhoto(c.env, find);
+  if (!photo) return c.notFound();
+  return c.body(photo.body, 200, { "Content-Type": "image/jpeg" });
 }
 
 const noSuchRequest = "This request is no longer open. Either it was answered or the records have changed since. Look at them as they are now.";
