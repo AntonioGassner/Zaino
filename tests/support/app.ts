@@ -38,6 +38,15 @@ function run(script: StateScript | "backup:keys", ...options: string[]) {
   return { status, output: stdout + stderr };
 }
 
+/** As `runScript`, but without holding up what the test does meanwhile. */
+export async function startScript(name: StateScript, state: string, ...options: string[]) {
+  const child = spawn(process.execPath, ["--run", name, "--", "--persist-to", state, ...options]);
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => (output += chunk));
+  const [status]: (number | null)[] = await once(child, "close");
+  return { status, output };
+}
+
 /**
  * Runs the app with `npm run dev`, its own port and its own state, and stops it when it goes out of scope.
  * Settings come from the committed example. A change to undefined leaves the default in wrangler.jsonc.

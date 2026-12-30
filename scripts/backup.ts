@@ -1,5 +1,5 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
-import { createPrivateKey, createPublicKey, type KeyObject } from "node:crypto";
+import { createPrivateKey, createPublicKey, randomUUID, type KeyObject } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -83,7 +83,8 @@ async function restore(backup: string, unlockKey: KeyObject, persistTo?: string)
     throw new Refusal("Nothing was restored, because this copy already has records. Restore into a new, empty one.");
   }
 
-  const keys = photosOf(records).map(({ photo_key }) => String(photo_key));
+  // New keys, so that undoing this restore never takes the photos of another one into the same copy.
+  const keys = photosOf(records).map((item) => (item.photo_key = randomUUID()));
   const stored: string[] = [];
   try {
     for (const photo of open(backup, unlockKey).drop(1)) {
@@ -93,7 +94,9 @@ async function restore(backup: string, unlockKey: KeyObject, persistTo?: string)
     }
     await db.batch([db.prepare("PRAGMA defer_foreign_keys = on"), ...insertions(db, records)]);
   } catch (error) {
-    for (const key of stored) await photos.delete(key);
+    // The connection can fail after the database has added the records, which then need their photos.
+    const inUse = db.prepare("SELECT 1 FROM items WHERE photo_key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(stored));
+    if (!(await inUse.first())) for (const key of stored) await photos.delete(key);
     throw error;
   }
 }

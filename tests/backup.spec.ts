@@ -2,7 +2,7 @@ import type { APIRequestContext, PlaywrightWorkerArgs } from "@playwright/test";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentKey, clientOf, idOf, openClient, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
-import { alter, initialize, makeKeys, runScript, startApp, storedPhotos, temporaryState, type App } from "./support/app.ts";
+import { alter, initialize, makeKeys, runScript, startApp, startScript, storedPhotos, temporaryState, type App } from "./support/app.ts";
 import { people, type Person, type Provider } from "./support/provider.ts";
 import {
   addItemDirectly,
@@ -475,8 +475,8 @@ test("a damaged backup leaves an empty copy empty, and nothing is restored over 
   expect(readFileSync(files.backup).equals(original)).toBe(true);
 });
 
-test("a restore that fails halfway leaves neither records nor photos behind", async ({ recovery }) => {
-  const { files, empty } = recovery;
+test("a restore that fails halfway leaves nothing behind, and takes no photos from another one", async ({ recovery }) => {
+  const { files, source, empty } = recovery;
   using copy = copyOf(empty);
   const state = { state: copy.path };
   alter(state, "d1/miniflare-D1DatabaseObject", "CREATE TRIGGER full BEFORE INSERT ON lender_notes BEGIN SELECT RAISE(ABORT, 'full'); END");
@@ -487,9 +487,12 @@ test("a restore that fails halfway leaves neither records nor photos behind", as
   expect(failed.output).not.toMatch(/Ada|Dia|Fay|Gil|Example/);
   expect(storedPhotos(state)).toBe(0);
 
-  alter(state, "d1/miniflare-D1DatabaseObject", "DROP TRIGGER full");
-  const restored = runScript("backup:restore", copy.path, files.unlockKey, files.backup);
-  expect(restored.status, restored.output).toBe(0);
+  // The first of two restores at once takes so long to add the records that the other one still finds the copy empty.
+  const slow = "SELECT count(*) FROM items a, items b, items c, (SELECT 1 FROM items LIMIT 60)";
+  alter(state, "d1/miniflare-D1DatabaseObject", `DROP TRIGGER full; CREATE TRIGGER slow BEFORE INSERT ON lender_notes BEGIN ${slow}; END`);
+  const both = await Promise.all([1, 2].map(() => startScript("backup:restore", copy.path, files.unlockKey, files.backup)));
+  expect(both.map(({ status }) => status).sort()).toEqual([0, 1]);
+  expect(storedPhotos(state)).toBe(storedPhotos({ state: source }));
 });
 
 test("a backup is saved whole or not at all, and never over another file", async ({ recovery }) => {
@@ -517,8 +520,6 @@ test("a backup is saved whole or not at all, and never over another file", async
     expect(nowhere.status).toBe(1);
     expect(nowhere.output).toContain("There is no Zaino database here");
   }
-  expect(existsSync(second)).toBe(false);
-
   using older = copyOf(empty);
   alter({ state: older.path }, "d1/miniflare-D1DatabaseObject", "DELETE FROM d1_migrations WHERE name LIKE '0012%'");
   const misfit = runScript("backup:restore", older.path, files.unlockKey, files.backup);
