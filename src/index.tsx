@@ -643,6 +643,13 @@ app.post("/agents/:id/disconnect", async (c) => {
   return c.redirect("/agents", 303);
 });
 
+/** The whole list that an agent asks to import, with what the agent chose. The person can also import it from there. */
+app.get("/agents/requests/:id", async (c) => {
+  const { person } = c.var;
+  const request = (await listRequests(c.env.DB, person)).find(({ id }) => id === c.req.param("id"));
+  return request?.kind === "import" ? c.html(<ImportPage person={person} plan={request.plan} choices={request.choices} />) : c.notFound();
+});
+
 app.post("/agents/requests/:id/confirm", async (c) => {
   const request = await takeRequest(c.env.DB, c.var.person, c.req.param("id"));
   if (!request) return showAgents(c, 409, noSuchRequest);

@@ -187,3 +187,31 @@ test("a confirmation saves nothing once Dia's access has ended or the records ha
   expect((await dia.post(`${refused.request}/refuse`)).status()).toBe(200);
   expect(await use(bos, "list_items", { space })).toMatchObject({ knownGrams: 2950, items: { length: 1 } });
 });
+
+test("Dia can import an agent's list from its preview, which shows what the agent chose", async ({ page, app, bo, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", dia);
+  const drill = idOf(await addItemDirectly(dia, { name: "Example drill", weight: "2900", condition: "worn" }, undefined, club));
+  const rope = idOf(await addItemDirectly(dia, { name: "Example rope", distinction: "60 m" }, undefined, club));
+  const [agent, space] = [await clientOf(app, dia), idOf(club)];
+  const { import: id, version } = await use(agent, "preview_import", { space, csv: mixedList });
+  const choices = { resolve: [{ row: 4, item: rope }], replace: [{ row: 2, detail: "weightGrams" }] };
+  await use(agent, "apply_import", { import: id, version, ...choices });
+  const request = await openRequest(dia);
+  expect((await bo.get(request)).status()).toBe(404);
+  await signIn(page, "Dia");
+  await page.goto("/agents");
+
+  await page.getByRole("link", { name: "See the whole list" }).click();
+  await expect(page.getByRole("checkbox", { name: "Replace the weight 2900 g with 3000 g" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Replace the condition Worn with Good" })).not.toBeChecked();
+  await expect(page.getByLabel("What to do with row 4").locator("option:checked")).toContainText("It is Example rope, 60 m");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Example Club" })).toBeVisible();
+
+  const { items } = await use(agent, "list_items", { space });
+  expect(items).toMatchObject([{ id: drill, weightGrams: 3000, condition: "worn" }, { name: "Example lamp" }, { id: rope }]);
+  expect(items).toHaveLength(3);
+  expect((await dia.get(request)).status()).toBe(404);
+  await page.goto("/agents");
+  await expect(page.getByText("asks to import")).toHaveCount(0);
+});

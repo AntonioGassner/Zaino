@@ -628,7 +628,7 @@ function RequestSummary({ request }: { request: OpenRequest }) {
       </>
     );
   }
-  if (request.kind === "import") return <ImportSummary agent={agent} plan={request.plan} decisions={request.decisions} />;
+  if (request.kind === "import") return <ImportSummary {...request} agent={agent} />;
   const { space, candidate } = request;
   return (
     <>
@@ -650,8 +650,8 @@ function RequestSummary({ request }: { request: OpenRequest }) {
   );
 }
 
-/** What the import would do, with everything that the agent chose. */
-function ImportSummary({ agent, plan, decisions }: { agent: Child; plan: OpenImport; decisions: Decision[] }) {
+/** What the import would do, with everything that the agent chose. `id` is that of the request. */
+function ImportSummary({ agent, id, plan, decisions }: { agent: Child; id: string; plan: OpenImport; decisions: Decision[] }) {
   const added = decisions.filter(({ item }) => item === null).length;
   const leftOut = decisions.filter(({ item }) => item === undefined).length;
   const choices = decisions.flatMap(({ row, item, replaced }) => {
@@ -667,7 +667,7 @@ function ImportSummary({ agent, plan, decisions }: { agent: Child; plan: OpenImp
       {choices.map((choice) => (
         <small>{choice}</small>
       ))}
-      <a href={`/imports/${plan.id}`}>See the whole list</a>
+      <a href={`/agents/requests/${id}`}>See the whole list</a>
     </>
   );
 }

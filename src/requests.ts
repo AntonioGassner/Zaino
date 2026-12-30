@@ -35,7 +35,7 @@ type OpenChange =
   | { kind: "grant"; space: Space; candidate: Candidate; role: SharedRole }
   | { kind: "revoke"; space: Space; candidate: Candidate }
   | { kind: "owner"; item: Item; owner: Space; right: Space }
-  | { kind: "import"; plan: OpenImport; decisions: Decision[] };
+  | { kind: "import"; plan: OpenImport; choices: Choices; decisions: Decision[] };
 
 /** `agent` is the name of the one that asks. */
 export type OpenRequest = OpenChange & { id: string; agent: string };
@@ -121,7 +121,7 @@ async function openChanges(db: D1Database, person: Person, changes: SensitiveCha
 function openImportChange(choices: Choices, plan: OpenImport | null): OpenChange | { problem: string } {
   if (!plan) return { problem: importGone };
   const decided = decide(plan, choices);
-  return "problem" in decided ? decided : { kind: "import", plan, ...decided };
+  return "problem" in decided ? decided : { kind: "import", plan, choices, ...decided };
 }
 
 function openChange(
