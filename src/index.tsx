@@ -5,7 +5,8 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
 import type { Env } from "./env";
-import { finishSignIn, ProviderUnusable, SignInRefused, startSignIn } from "./identity";
+import { describeFailure, LoggableFailure } from "./failures";
+import { finishSignIn, SignInRefused, startSignIn } from "./identity";
 import { addItem, editItem, findItem, isItemId, listItems, readItemEntry, withoutPhoto } from "./inventory";
 import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage, WithoutPhotoPage } from "./pages";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
@@ -83,7 +84,7 @@ app.get("/items/:id/photo", async (c) => {
   const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
   if (!item?.photoKey) return c.notFound();
   const photo = await c.env.PHOTOS.get(item.photoKey);
-  if (!photo) throw new Error("The item's photo is missing from storage");
+  if (!photo) throw new LoggableFailure("The item's photo is missing from storage");
   return c.body(photo.body, 200, { "Content-Type": "image/jpeg" });
 });
 
@@ -128,14 +129,6 @@ app.onError((error, c) => {
 });
 
 app.notFound((c) => c.html(<MessagePage title="Not found" text="There is nothing here that you can see." />, 404));
-
-/** Error messages can quote what someone typed. Only the database's and ProviderUnusable's are known not to. */
-function describeFailure(error: Error) {
-  const isSafe = error instanceof ProviderUnusable || error.message.startsWith("D1_ERROR");
-  const cause = isSafe ? error.message : error.name;
-  const frames = error.stack?.match(/^\s+at .*$/gm) ?? [];
-  return [cause, ...frames].join("\n");
-}
 
 async function endSession(c: Context<App>) {
   const token = deleteCookie(c, "session", cookie);

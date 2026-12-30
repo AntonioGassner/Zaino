@@ -1,5 +1,6 @@
 import * as oidc from "openid-client";
 import type { Env } from "./env";
+import { LoggableFailure } from "./failures";
 
 export interface Identity {
   issuer: string;
@@ -13,9 +14,6 @@ export class SignInRefused extends Error {
     super(reason);
   }
 }
-
-/** The identity provider cannot be reached, or not with these settings. The message is safe to log. */
-export class ProviderUnusable extends Error {}
 
 /** Where to send someone to identify themselves, and what their browser must keep until they return to `callback`. */
 export async function startSignIn(env: Env, callback: URL) {
@@ -70,7 +68,7 @@ async function identityProvider(env: Env, callback: URL) {
     })
     .catch((error: Error) => {
       // Nobody has identified themselves yet, so there is nothing private to quote.
-      throw new ProviderUnusable(`Cannot use the identity provider: ${error.message} (${error.cause ?? "no other cause"})`);
+      throw new LoggableFailure(`Cannot use the identity provider: ${error.message} (${error.cause ?? "no other cause"})`);
     });
 }
 
