@@ -38,10 +38,11 @@ export async function refusal(agent: Client, tool: string, input: Record<string,
   return text;
 }
 
-/** The photo of an item, or of gear that the agent's person has borrowed. */
-export async function readPhoto(agent: Client, id: string, tool: "read_photo" | "read_borrowed_photo" = "read_photo") {
-  const input = tool === "read_photo" ? { item: id } : { loan: id };
-  const { content } = await agent.callTool({ name: tool, arguments: input });
+const photoTools = { read_photo: "item", read_borrowed_photo: "loan", read_stored_photo: "deposit" };
+
+/** The photo of an item, of gear that the agent's person has borrowed, or of gear in a stash. */
+export async function readPhoto(agent: Client, id: string, tool: keyof typeof photoTools = "read_photo") {
+  const { content } = await agent.callTool({ name: tool, arguments: { [photoTools[tool]]: id } });
   const [answer] = content;
   if (answer.type !== "image") throw new Error(JSON.stringify(answer));
   expect(answer.mimeType).toBe("image/jpeg");

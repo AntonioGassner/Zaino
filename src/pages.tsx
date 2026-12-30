@@ -1,6 +1,7 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import type { Agent } from "./agents";
+import { latestDay, type DepositableGear, type DepositPermission, type StoredGear } from "./deposits";
 import {
   availability,
   conditions,
@@ -8,9 +9,13 @@ import {
   highestCount,
   holderOf,
   lentCount,
+  locationOf,
   longestText,
   onHand,
+  storedCount,
   totalWeight,
+  usability,
+  usableCount,
   withoutPhoto,
   type Condition,
   type Item,
@@ -94,6 +99,7 @@ export function InventoryPage({ person, owner, items }: { person: Person; owner:
         <a href={`${pathOf(owner)}/kits`}>Kits</a>
         <a href={`${pathOf(owner)}/notes`}>Lender notes</a>
         <a href={`${pathOf(owner)}/lent`}>Lent gear</a>
+        <a href={`${pathOf(owner)}/stored`}>Gear in stashes</a>
         {isOwn && <a href="/borrowed">Borrowed gear</a>}
         {isOwn && <a href="/spaces">Associations and stashes</a>}
         {isOwn && <a href="/agents">Agents</a>}
@@ -136,7 +142,7 @@ export function SpacesPage({ person, spaces }: { person: Person; spaces: Space[]
         ))}
       </ul>
       <h2>Your personal code</h2>
-      <p>Give this code to an administrator who gives you access, or to someone who lends or hands you gear. It does not open your inventory.</p>
+      <p>Give this code to an administrator who gives you access, or to someone who lends or hands you gear or lets you record its deposit. It does not open your inventory.</p>
       <p>
         <code>{person.id}</code>
       </p>
@@ -144,7 +150,7 @@ export function SpacesPage({ person, spaces }: { person: Person; spaces: Space[]
   );
 }
 
-export function StashPage({ person, stash }: { person: Person; stash: Space }) {
+export function StashPage({ person, stash, stored }: { person: Person; stash: Space; stored: StoredGear[] }) {
   return (
     <Page title={stash.name} personId={person.id}>
       <SpacesLink />
@@ -154,7 +160,250 @@ export function StashPage({ person, stash }: { person: Person; stash: Space }) {
           <a href={`${pathOf(stash)}/access`}>Access</a>
         </nav>
       )}
-      <p>Zaino cannot record yet what is kept in a stash.</p>
+      {stored.length === 0 && <p>Nothing is stored here</p>}
+      <StoredList stored={stored} describe={({ owner }) => `Owner: ${owner}`} />
+      <a class="button" href={`${pathOf(stash)}/deposits/new`}>
+        Record a deposit
+      </a>
+    </Page>
+  );
+}
+
+/** The gear of an inventory that is in stashes, whether or not the person can open them. */
+export function StoredPage({ person, owner, stored }: { person: Person; owner: Space; stored: StoredGear[] }) {
+  return (
+    <Page title="Gear in stashes" personId={person.id}>
+      <InventoryLink owner={owner} />
+      <h1>Gear in stashes</h1>
+      {stored.length === 0 && <p>Nothing is in a stash</p>}
+      <StoredList stored={stored} describe={({ stash }) => `At ${stash}`} />
+    </Page>
+  );
+}
+
+function StoredList({ stored, describe }: { stored: StoredGear[]; describe: (gear: StoredGear) => string }) {
+  return (
+    <ul class="items">
+      {stored.map((gear) => (
+        <li>
+          <a href={`/deposits/${gear.id}`}>
+            <GearSummary gear={gear} path={`/deposits/${gear.id}`} loan={`${describe(gear)} · ${usability(gear.condition)}`} />
+          </a>
+          <small>
+            Deposited <CalendarDay day={gear.depositedOn} />
+          </small>
+          <small>
+            Last checked: <LastChecked seconds={gear.lastCheckedAt} />
+          </small>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function StoredGearPage({ person, gear, problem }: { person: Person; gear: StoredGear; problem?: string }) {
+  const { id, name, count, stash, lastChange } = gear;
+  return (
+    <Page title={name} personId={person.id}>
+      <InventoryLink>{gear.isInStash > 0 && <a href={`/spaces/${gear.stashId}`}>{stash}</a>}</InventoryLink>
+      <h1>{name}</h1>
+      {problem && <p role="alert">{problem}</p>}
+      {gear.photoKey && <img class="photo" src={`/deposits/${id}/photo`} alt={`Photo of ${name}`} />}
+      <dl>
+        <dt>Owner</dt>
+        <dd>{gear.owner}</dd>
+        <dt>Left by</dt>
+        <dd>{gear.depositor}</dd>
+        <dt>Recorded by</dt>
+        <dd>{gear.recorder}</dd>
+        <dt>Deposited</dt>
+        <dd>
+          <CalendarDay day={gear.depositedOn} />
+        </dd>
+        <dt>Last checked</dt>
+        <dd>
+          <LastChecked seconds={gear.lastCheckedAt} />
+        </dd>
+        <dt>Location</dt>
+        <dd>{stash}</dd>
+        <dt>Last recorded holder</dt>
+        <dd>{gear.lastHolder ?? "Unknown"}</dd>
+        <dt>Responsible now</dt>
+        <dd>Nobody while it is stored</dd>
+        <dt>Condition</dt>
+        <dd>{gear.condition ? conditionNames[gear.condition] : "Unknown"}</dd>
+        <dt>Availability</dt>
+        <dd>{usability(gear.condition)}</dd>
+        <PieceFacts gear={gear} />
+      </dl>
+      {gear.canTake > 0 && (
+        <form method="post" action={`/deposits/${id}/withdraw`} autocomplete="off">
+          <input type="hidden" name="id" value={crypto.randomUUID()} />
+          <SeenField seen={lastChange} />
+          <label>
+            How many of the {count} you take
+            <input name="pieces" value="1" type="number" min="1" max={count} required />
+          </label>
+          <button>I have taken it</button>
+        </form>
+      )}
+      {gear.isInStash > 0 && (
+        <>
+          <form method="post" action={`/deposits/${id}/sighting`}>
+            <SeenField seen={lastChange} />
+            <button class="quiet">I have just seen it and its details are right</button>
+          </form>
+          <form method="post" action={`/deposits/${id}/condition`} autocomplete="off">
+            <ChangeFields seen={lastChange} />
+            <ConditionField label={count > 1 ? `Condition of all ${count} pieces` : "Condition"} chosen={gear.condition} />
+            <button>Save condition</button>
+          </form>
+        </>
+      )}
+    </Page>
+  );
+}
+
+/** Where someone with a role in the stash chooses the gear that was left there. */
+export function DepositablePage({ person, stash, gear }: { person: Person; stash: Space; gear: DepositableGear[] }) {
+  return (
+    <Page title="Record a deposit" personId={person.id}>
+      <InventoryLink owner={stash} />
+      <h1>Record a deposit</h1>
+      <p>
+        Choose what was left at {stash.name}. For gear that is not here, whoever has it or manages it in its inventory first has to
+        let you record it. They need your personal code from Associations and stashes.
+      </p>
+      {gear.length === 0 && <p>There is no gear that you can deposit</p>}
+      <ul class="items">
+        {gear.map((choice) => {
+          const path = `${pathOf(stash)}/deposits/new/${choice.id}`;
+          const from = choice.giver ? `Allowed by ${choice.giver}` : choice.loanId && `Lent to ${choice.depositor}`;
+          return (
+            <li>
+              <a href={path}>
+                <GearSummary gear={choice} path={path} loan={[`Owner: ${choice.owner}`, from].filter(Boolean).join(" · ")} />
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </Page>
+  );
+}
+
+export function DepositPage(props: {
+  person: Person;
+  stash: Space;
+  gear: DepositableGear;
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, stash, gear, typed, problem } = props;
+  const path = `${pathOf(stash)}/deposits/new`;
+  return (
+    <Page title={`Deposit ${gear.name}`} personId={person.id}>
+      <InventoryLink owner={stash}>
+        <a href={path}>Record a deposit</a>
+      </InventoryLink>
+      <h1>
+        {gear.name} at {stash.name}
+      </h1>
+      {gear.photoKey && <img class="photo" src={`${path}/${gear.id}/photo`} alt={`Photo of ${gear.name}`} />}
+      <dl>
+        <dt>Owner</dt>
+        <dd>{gear.owner}</dd>
+        <dt>Left by</dt>
+        <dd>{gear.depositor}</dd>
+        <PieceFacts gear={gear} />
+      </dl>
+      <p>
+        {gear.loanId && `This ends the loan to ${gear.depositor}. `}
+        Nobody becomes responsible for it by leaving it or by recording this. Everyone with a role in the stash can then see and take
+        it.
+      </p>
+      <form method="post" action={`${path}/${gear.id}`} autocomplete="off">
+        <input type="hidden" name="id" value={crypto.randomUUID()} />
+        <SeenField seen={typed ? typed.seen : gear.lastChange} />
+        {problem && <p role="alert">{problem}</p>}
+        <DepositPiecesField gear={gear} typed={typed} />
+        <label>
+          Day on which it was left
+          <input
+            name="day"
+            type="date"
+            value={typed ? text(typed.day) : new Date().toISOString().slice(0, 10)}
+            max={latestDay()}
+            required
+          />
+          {!typed && <script src="/today.js" />}
+        </label>
+        <button>Record the deposit</button>
+      </form>
+    </Page>
+  );
+}
+
+/** Lent gear is deposited as a whole, because a loan ends as a whole. */
+function DepositPiecesField({ gear, typed }: { gear: DepositableGear; typed?: Record<string, unknown> }) {
+  const { count, loanId } = gear;
+  return (
+    <label>
+      How many pieces of {count}
+      <input
+        name="pieces"
+        value={text(typed?.pieces ?? count.toString())}
+        type="number"
+        min={loanId ? count : 1}
+        max={count}
+        readonly={loanId !== null}
+        required
+      />
+    </label>
+  );
+}
+
+/** Where someone lets others record the deposit of gear that they have or manage. */
+export function PermissionPage(props: {
+  person: Person;
+  gear: DepositableGear;
+  permissions: DepositPermission[];
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, gear, permissions, typed, problem } = props;
+  const path = `/gear/${gear.id}/permission`;
+  return (
+    <Page title={`Deposit of ${gear.name}`} personId={person.id}>
+      <InventoryLink />
+      <h1>Let someone record a deposit of {gear.name}</h1>
+      <p>
+        They can record once that {gear.depositorId === person.id ? "you" : gear.depositor} left it in a stash where they have a role. Until
+        then they see this gear and its owner, and nothing else.
+      </p>
+      <ul class="items">
+        {permissions.map(({ id, recorder, count }) => (
+          <li>
+            {recorder}
+            <small>
+              {count} {count === 1 ? "piece" : "pieces"}
+            </small>
+            <form method="post" action={`${path}/${id}/end`}>
+              <button class="quiet">Take back from {recorder}</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+      <form method="post" action={path} autocomplete="off">
+        <input type="hidden" name="id" value={crypto.randomUUID()} />
+        {problem && <p role="alert">{problem}</p>}
+        <label>
+          Personal code of whoever records it
+          <input name="person" value={text(typed?.person)} required placeholder="From their Associations and stashes page" />
+        </label>
+        <DepositPiecesField gear={gear} typed={typed} />
+        <button>Allow it</button>
+      </form>
     </Page>
   );
 }
@@ -347,10 +596,10 @@ function ItemList({ items }: { items: Item[] }) {
 }
 
 function ItemSummary({ item }: { item: Item }) {
-  return <GearSummary gear={item} path={`/items/${item.id}`} loan={lentTo(item)} />;
+  return <GearSummary gear={item} path={`/items/${item.id}`} loan={[lentTo(item), storedAt(item)].filter(Boolean).join(" · ")} />;
 }
 
-/** `path` is the gear's page, and `loan` says who else has or owns it. */
+/** `path` is the gear's page, and `loan` says who else has or owns it, and where. */
 function GearSummary({ gear, path, loan }: { gear: Gear; path: string; loan?: string }) {
   return (
     <>
@@ -369,6 +618,13 @@ function lentTo(item: Item) {
   if (item.loans.length === 0) return undefined;
   const holders = [...new Set(item.loans.map(({ holder }) => holder))].join(", ");
   return item.count === 1 ? `Lent to ${holders}` : `${lentCount(item)} lent to ${holders}`;
+}
+
+/** Undefined when none of the item is in a stash. */
+function storedAt(item: Item) {
+  if (item.stored.length === 0) return undefined;
+  const stashes = [...new Set(item.stored.map(({ stash }) => stash))].join(", ");
+  return item.count === 1 ? `At ${stashes}` : `${storedCount(item)} at ${stashes}`;
 }
 
 export function LentPage({ person, owner, items }: { person: Person; owner: Space; items: Item[] }) {
@@ -472,8 +728,9 @@ export function LoanPage(props: { person: Person; loan: BorrowedGear; typed?: Re
         <ChangeFields seen={loan.lastChange} />
         <button>Record its return</button>
       </form>
-      {!loan.isReturnOnly && (
+      {!loan.lostSpace && (
         <>
+          {loan.ownerId && <a href={`/gear/${loan.id}/permission`}>Let someone record that you left it in a stash</a>}
           <h2>Give it to someone else</h2>
           <p>They become responsible for its care and return, and you no longer see it here.</p>
           <form method="post" action={`/loans/${loan.id}/handover`} autocomplete="off">
@@ -605,19 +862,21 @@ export function ItemPage(props: {
         <dd>{holderOf(item) ?? "Unknown"}</dd>
         <dt>Location</dt>
         <dd>
-          {item.location ?? "Unknown"}
-          {item.location && onHand(item) === 0 && ", when it is not lent"}
+          {locationOf(item) ?? "Unknown"}
+          {item.location && lentCount(item) === item.count && ", when it is not lent"}
         </dd>
         <dt>Condition</dt>
         <dd>{item.condition ? conditionNames[item.condition] : "Unknown"}</dd>
         <dt>Availability</dt>
         <dd>
           {availability(item)}
-          {availability(item) === "Available" && item.loans.length > 0 && `, ${onHand(item)} of ${item.count}`}
+          {availability(item) === "Available" && usableCount(item) < item.count && `, ${usableCount(item)} of ${item.count}`}
         </dd>
         <dt>Last checked</dt>
-        <dd>{item.lastCheckedAt ? <Day seconds={item.lastCheckedAt} /> : "No sighting confirmed"}</dd>
-        <PieceFacts gear={item} loan={item.loans.length > 0 && `, ${onHand(item)} on hand and ${lentCount(item)} lent`} />
+        <dd>
+          <LastChecked seconds={item.lastCheckedAt} />
+        </dd>
+        <PieceFacts gear={item} parts={partsOf(item)} />
       </dl>
       {item.loans.length > 0 && (
         <>
@@ -635,15 +894,49 @@ export function ItemPage(props: {
                     <button class="quiet">Record return from {holder}</button>
                   </form>
                 )}
+                {canManage(owner) && <a href={`/gear/${id}/permission`}>Let someone record that {holder} left it in a stash</a>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {item.stored.length > 0 && (
+        <>
+          <h2>In a stash</h2>
+          <p>Nobody is responsible for these pieces until someone takes them.</p>
+          <ul class="items">
+            {item.stored.map(({ id, stash, count }) => (
+              <li>
+                <a href={`/deposits/${id}`}>
+                  {count} of {item.count} at {stash}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {item.withdrawals.length > 0 && (
+        <>
+          <h2>Taken from a stash</h2>
+          <ul class="items">
+            {item.withdrawals.map(({ stash, count, taker, takenAt, depositor, recorder, depositedOn }) => (
+              <li>
+                {taker} took {count} from {stash} on <Day seconds={takenAt} />
+                <small>
+                  Left by {depositor} on <CalendarDay day={depositedOn} />, recorded by {recorder}
+                </small>
               </li>
             ))}
           </ul>
         </>
       )}
       {canManage(owner) && onHand(item) > 0 && (
-        <a class="button" href={`/items/${item.id}/lend`}>
-          Lend
-        </a>
+        <>
+          <a class="button" href={`/items/${item.id}/lend`}>
+            Lend
+          </a>
+          <a href={`/gear/${item.id}/permission`}>Let someone record that you left it in a stash</a>
+        </>
       )}
       <form method="post" action={`/items/${item.id}/sighting`}>
         <SeenField seen={item.lastChange} />
@@ -700,7 +993,16 @@ export function ItemPage(props: {
   );
 }
 
-function PieceFacts({ gear, loan }: { gear: Gear; loan?: string | false }) {
+/** How many of the item's pieces are on hand, lent and in a stash. Undefined when all are on hand. */
+function partsOf(item: Item) {
+  const [lent, stored] = [lentCount(item), storedCount(item)];
+  if (lent + stored === 0) return undefined;
+  const parts = [`${onHand(item)} on hand`, lent > 0 && `${lent} lent`, stored > 0 && `${stored} stored`];
+  return `, ${new Intl.ListFormat("en-GB").format(parts.filter((part) => part !== false))}`;
+}
+
+/** `parts` says where the pieces are. */
+function PieceFacts({ gear, parts }: { gear: Gear; parts?: string }) {
   const { count, weightGrams, distinction } = gear;
   return (
     <>
@@ -713,7 +1015,7 @@ function PieceFacts({ gear, loan }: { gear: Gear; loan?: string | false }) {
       <dt>Count</dt>
       <dd>
         {count}
-        {loan}
+        {parts}
       </dd>
       <dt>Weight</dt>
       <dd>
@@ -970,7 +1272,7 @@ function ItemForm(props: {
   children?: Child;
 }) {
   const { action, owner, item, typed, problem, button, children } = props;
-  const isLent = item !== undefined && item.loans.length > 0;
+  const isAway = item !== undefined && onHand(item) < item.count;
   return (
     // Browsers would otherwise suggest what one person typed to the next person on the same phone.
     <form method="post" action={action} enctype="multipart/form-data" autocomplete="off">
@@ -995,7 +1297,7 @@ function ItemForm(props: {
       <DifferenceFields typed={typed} />
       {owner.kind === "personal" && (
         <label>
-          {isLent ? "Who has the pieces that are not lent" : "Who has it"}
+          {isAway ? "Who has the pieces that are neither lent nor stored" : "Who has it"}
           <select name="holder">
             <option value="">Unknown</option>
             <option value="owner" selected={typed?.holder === "owner"}>
@@ -1005,7 +1307,7 @@ function ItemForm(props: {
         </label>
       )}
       <label>
-        {isLent ? "Where it is when it is not lent" : "Where it is"}
+        {isAway ? "Where it is when it is neither lent nor stored" : "Where it is"}
         <input name="location" value={text(typed?.location)} maxlength={longestText} placeholder="Leave empty if unknown" />
       </label>
       <label>
@@ -1087,6 +1389,15 @@ function Day({ seconds }: { seconds: number }) {
       <script src="/time.js" />
     </>
   );
+}
+
+/** `day` has no time of day, so it is the same day everywhere. */
+function CalendarDay({ day }: { day: string }) {
+  return <time datetime={day}>{new Date(day).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" })}</time>;
+}
+
+function LastChecked({ seconds }: { seconds: number | null }) {
+  return seconds === null ? <>No sighting confirmed</> : <Day seconds={seconds} />;
 }
 
 function text(field: unknown) {

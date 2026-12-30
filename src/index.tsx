@@ -6,6 +6,23 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
 import { connectAgent, disconnectAgent, findAgent, listAgents } from "./agents";
+import {
+  changeStoredCondition,
+  confirmStoredSighting,
+  deposit,
+  endPermission,
+  findDepositable,
+  findStored,
+  listDepositable,
+  listPermissions,
+  listStored,
+  noDay,
+  notInStash,
+  permitDeposit,
+  readDay,
+  withdraw,
+  wrongPieces,
+} from "./deposits";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
@@ -21,6 +38,7 @@ import {
   isNewId,
   listItems,
   longestText,
+  noPieces,
   openPhoto,
   readCondition,
   readItemEntry,
@@ -51,6 +69,8 @@ import {
   AgentKeyPage,
   AgentsPage,
   BorrowedPage,
+  DepositablePage,
+  DepositPage,
   InventoryPage,
   ItemPage,
   KitPage,
@@ -63,9 +83,12 @@ import {
   NewKitPage,
   NotePage,
   NotesPage,
+  PermissionPage,
   SignInRefusedPage,
   SpacesPage,
   StashPage,
+  StoredGearPage,
+  StoredPage,
   WelcomePage,
   WithoutPhotoPage,
 } from "./pages";
@@ -137,6 +160,9 @@ const requirePerson: MiddlewareHandler<App> = async (c, next) => {
 app.use("/items/*", requirePerson);
 app.use("/lent", requirePerson);
 app.use("/borrowed", requirePerson);
+app.use("/stored", requirePerson);
+app.use("/deposits/*", requirePerson);
+app.use("/gear/*", requirePerson);
 app.use("/loans/*", requirePerson);
 app.use("/kits/*", requirePerson);
 app.use("/notes/*", requirePerson);
@@ -159,6 +185,11 @@ const openSpace = openWith(findSpaceInPath);
 const openInventory = openWith(async (c) => {
   const space = await findSpaceInPath(c);
   return space?.kind === "stash" ? null : space;
+});
+
+const openStash = openWith(async (c) => {
+  const space = await findSpaceInPath(c);
+  return space?.kind === "stash" ? space : null;
 });
 
 /** Opens the inventory that the record in the path belongs to. */
@@ -285,6 +316,11 @@ app.on("GET", ["/lent", "/spaces/:space/lent"], openInventory, async (c) => {
   return c.html(<LentPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
 });
 
+app.on("GET", ["/stored", "/spaces/:space/stored"], openInventory, async (c) => {
+  const { person, space } = c.var;
+  return c.html(<StoredPage person={person} owner={space} stored={await listStored(c.env.DB, person, space)} />);
+});
+
 app.get("/borrowed", (c) => showBorrowed(c));
 
 app.post("/borrowed", openNewOwner, async (c) => {
@@ -307,7 +343,7 @@ app.post("/loans/:id/handover", async (c) => {
   const id = c.req.param("id");
   const form = await c.req.parseBody();
   const loan = await findBorrowed(c.env.DB, person, id);
-  if (loan?.isReturnOnly) return showLoan(c, 403, onlyReturn(loan));
+  if (loan?.lostSpace) return showLoan(c, 403, onlyReturn(loan.lostSpace));
   const recipient = await readNextHolder(c.env.DB, person, form, loan);
   if ("problem" in recipient) return showLoan(c, 400, recipient.problem, form);
   // Without a loan, the same form may already have ended the person's access to it.
@@ -414,8 +450,101 @@ app.get("/spaces", async (c) => {
 
 app.get("/spaces/:space", openSpace, async (c) => {
   const { person, space } = c.var;
-  if (space.kind === "stash") return c.html(<StashPage person={person} stash={space} />);
+  if (space.kind === "stash") {
+    return c.html(<StashPage person={person} stash={space} stored={await listStored(c.env.DB, person, space)} />);
+  }
   return c.html(<InventoryPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
+});
+
+app.get("/spaces/:space/deposits/new", openStash, async (c) => {
+  const { person, space } = c.var;
+  return c.html(<DepositablePage person={person} stash={space} gear={await listDepositable(c.env.DB, person)} />);
+});
+
+app.get("/spaces/:space/deposits/new/:gear", openStash, (c) => showDepositForm(c));
+
+app.get("/spaces/:space/deposits/new/:gear/photo", openStash, (c) => {
+  const id = c.req.param("gear");
+  return showPhoto(c, `${pathOf(c.var.space)}/deposits/new/${id}`, () => findDepositable(c.env.DB, c.var.person, id));
+});
+
+app.post("/spaces/:space/deposits/new/:gear", openStash, async (c) => {
+  const { person, space } = c.var;
+  const form = await c.req.parseBody();
+  const gear = await findDepositable(c.env.DB, person, c.req.param("gear"));
+  const { id: newId, seen } = form;
+  if (gear) {
+    const [pieces, day] = [readPieces(form.pieces), readDay(form.day)];
+    if (pieces === null) return showDepositForm(c, wrongPieces(gear), form);
+    if (!day) return showDepositForm(c, noDay, form);
+    if (isNewId(newId) && typeof seen === "string") await deposit(c.env.DB, person, space, gear, { newId, pieces, day, seen });
+  }
+  // The same form may have been sent before, and then used up the person's right to send it.
+  if (isNewId(newId) && (await findStored(c.env.DB, person, newId))) return c.redirect(`/deposits/${newId}`, 303);
+  if (!gear) return c.notFound();
+  const problem = "Either the gear changed after you opened this form, or not as many pieces can be left. Start again from the stash.";
+  return c.html(<MessagePage title="Nothing was recorded" text={problem} />, 409);
+});
+
+app.get("/deposits/:id", (c) => showStored(c));
+
+app.get("/deposits/:id/photo", (c) => {
+  const id = c.req.param("id");
+  return showPhoto(c, `/deposits/${id}`, () => findStored(c.env.DB, c.var.person, id));
+});
+
+app.post("/deposits/:id/withdraw", async (c) => {
+  const { person } = c.var;
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const pieces = readPieces(form.pieces);
+  if (pieces === null) return showStored(c, 400, noPieces);
+  const { id: newId, seen } = form;
+  const taken = isNewId(newId) && typeof seen === "string" && (await withdraw(c.env.DB, person, id, { newId, pieces, seen }));
+  if (taken) return c.redirect(taken.ownItem ? `/items/${taken.ownItem}` : "/borrowed", 303);
+  const gear = await findStored(c.env.DB, person, id);
+  if (gear && !gear.canTake) return showStored(c, 403, notInStash);
+  return showStored(c, 409, "Nothing was taken. Either the gear changed after you opened this page, or fewer pieces are there. You see it as it is now.");
+});
+
+app.post("/deposits/:id/sighting", async (c) => {
+  const id = c.req.param("id");
+  const { seen } = await c.req.parseBody();
+  const gear = await findStored(c.env.DB, c.var.person, id);
+  if (gear && !gear.isInStash) return showStored(c, 403, notInStash);
+  const isSeen = gear && typeof seen === "string" && (await confirmStoredSighting(c.env.DB, gear, seen));
+  return isSeen ? c.redirect(`/deposits/${id}`, 303) : showStored(c, 409, changedSince("gear"));
+});
+
+app.post("/deposits/:id/condition", async (c) => {
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const entry = readCondition(form);
+  if ("problem" in entry) return showStored(c, 400, entry.problem);
+  const gear = await findStored(c.env.DB, c.var.person, id);
+  if (gear && !gear.isInStash) return showStored(c, 403, notInStash);
+  const changed = isChange(form) && (await changeStoredCondition(c.env, c.var.person, id, entry.condition, form));
+  return changed ? c.redirect(`/deposits/${changed.id}`, 303) : showStored(c, 409, changedSince("gear"));
+});
+
+app.get("/gear/:id/permission", (c) => showPermission(c));
+
+app.post("/gear/:id/permission", async (c) => {
+  const { person } = c.var;
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const gear = await findDepositable(c.env.DB, person, id);
+  if (!gear?.canPermit) return c.notFound();
+  const [code, pieces] = [readText(form.person), readPieces(form.pieces)];
+  if (!code || pieces === null) return showPermission(c, code ? wrongPieces(gear) : nobodyHasCode, form);
+  if (!isNewId(form.id)) return showPermission(c, "Open this page again.");
+  const refusal = await permitDeposit(c.env.DB, person, gear, { newId: form.id, code, pieces });
+  return refusal ? showPermission(c, refusal.problem, form) : c.redirect(`/gear/${id}/permission`, 303);
+});
+
+app.post("/gear/:id/permission/:permission/end", async (c) => {
+  await endPermission(c.env.DB, c.var.person, c.req.param("permission"));
+  return c.redirect(`/gear/${c.req.param("id")}/permission`, 303);
 });
 
 app.use("/spaces/:space/access/*", openSpace, requireAdministrator);
@@ -517,7 +646,7 @@ app.onError((error, c) => {
 
 app.notFound((c) => c.html(<MessagePage title="Not found" text={nothingToSee} />, 404));
 
-const changedSince = (record: "item" | "kit" | "note") =>
+const changedSince = (record: "item" | "kit" | "note" | "gear") =>
   `Nothing was saved, because the ${record} changed after you opened this page. You see it as it is now. Make your change again.`;
 
 const loanChanged = `Nothing was saved, because the loan changed after you opened this page. You see it as it is now. ${unresolved}`;
@@ -546,6 +675,31 @@ async function showLendForm(c: Context<App>, problem?: string, typed?: Record<st
   const item = await findItem(c.env.DB, space, c.req.param("id")!);
   if (!item) return c.notFound();
   return c.html(<LendPage person={person} owner={space} item={item} typed={typed} problem={problem} />, problem ? 400 : 200);
+}
+
+async function showDepositForm(c: Context<App>, problem?: string, typed?: Record<string, unknown>) {
+  const { person, space } = c.var;
+  const gear = await findDepositable(c.env.DB, person, c.req.param("gear")!);
+  if (!gear) return c.notFound();
+  return c.html(<DepositPage person={person} stash={space} gear={gear} typed={typed} problem={problem} />, problem ? 400 : 200);
+}
+
+/** Shows the gear of the deposit in the path as it is now. */
+async function showStored(c: Context<App>, status: 200 | 400 | 403 | 409 = 200, problem?: string) {
+  const { person } = c.var;
+  const gear = await findStored(c.env.DB, person, c.req.param("id")!);
+  return gear ? c.html(<StoredGearPage person={person} gear={gear} problem={problem} />, status) : c.notFound();
+}
+
+async function showPermission(c: Context<App>, problem?: string, typed?: Record<string, unknown>) {
+  const { person } = c.var;
+  const gear = await findDepositable(c.env.DB, person, c.req.param("id")!);
+  if (!gear?.canPermit) return c.notFound();
+  const permissions = await listPermissions(c.env.DB, person, gear);
+  return c.html(
+    <PermissionPage person={person} gear={gear} permissions={permissions} typed={typed} problem={problem} />,
+    problem ? 400 : 200,
+  );
 }
 
 async function showBorrowed(c: Context<App>, problem?: string, typed?: Record<string, unknown>) {

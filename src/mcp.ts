@@ -1,6 +1,21 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { isConnected } from "./agents";
+import {
+  changeStoredCondition,
+  confirmStoredSighting,
+  deposit as recordDeposit,
+  findDepositable,
+  findStored,
+  listDepositable,
+  listStored,
+  noDay,
+  notInStash,
+  readDay,
+  withdraw,
+  type DepositableGear,
+  type StoredGear,
+} from "./deposits";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
 import {
@@ -16,11 +31,13 @@ import {
   highestCount,
   holderOf,
   listItems,
+  locationOf,
   longestText,
   onHand,
   openPhoto,
   splitItem,
   totalWeight,
+  usability,
   type Item,
   type ItemEntry,
   type Loan,
@@ -76,8 +93,8 @@ const itemFields = {
   condition,
   heldByOwner: z
     .boolean()
-    .describe("Whether the owner has the pieces that are not lent. Only for the person's own items. false when it is unknown."),
-  location: fact.describe("Where the pieces that are not lent are. null when it is unknown."),
+    .describe("Whether the owner has the pieces on hand, which are neither lent nor in a stash. Only for the person's own items. false when it is unknown."),
+  location: fact.describe("Where the pieces on hand are. null when it is unknown. Gear in a stash is at that stash, whatever this says."),
 };
 const kitItems = z.array(z.string()).describe("The identifiers of all the items in the kit, each once");
 const version = z.string().describe("The version of the record that you read last. An older one changes nothing.");
@@ -152,6 +169,14 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
 
   async function readNote(owner: Space, id: string) {
     return describeNote((await findNote(db, owner, id))!); // Nothing removes notes.
+  }
+
+  const readStored = async (id: string) => (await findStored(db, person, id)) ?? refuse(nothingToSee);
+
+  /** For what only someone with a role in the stash can do with the gear. */
+  async function openInStash(id: string) {
+    const gear = await readStored(id);
+    return gear.isInStash ? gear : refuse(notInStash);
   }
 
   async function askFor(change: SensitiveChange) {
@@ -321,7 +346,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     { loan: z.string(), version, ...recipient },
     async ({ loan, version, ...form }) => {
       const borrowed = (await findBorrowed(db, person, loan)) ?? refuse(nothingToSee);
-      if (borrowed.isReturnOnly) refuse(onlyReturn(borrowed));
+      if (borrowed.lostSpace) refuse(onlyReturn(borrowed.lostSpace));
       const nextHolder = usable(await readNextHolder(db, person, form, borrowed));
       if (!(await handOver(db, person, loan, nextHolder, changeOf(version)))) refuse(loanChanged);
       return "Handed over. The person no longer sees this loan as theirs.";
@@ -338,6 +363,89 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
       const side = sides.find(canManage) ?? refuse(onlyAdministrators);
       if (!(await returnLoan(db, side, loan, changeOf(version)))) refuse(loanChanged);
       return "Returned. The loan is closed.";
+    },
+  );
+
+  addTool(
+    "list_stored",
+    "Lists the gear in a stash, or the gear of a person or an association that is in stashes.",
+    { space: z.string() },
+    async ({ space }) =>
+      (await listStored(db, person, (await findSpace(db, person, space)) ?? refuse(nothingToSee))).map(describeStored),
+  );
+
+  addTool("read_stored", "Reads the gear of one deposit in a stash.", { deposit: z.string() }, async ({ deposit }) =>
+    describeStored(await readStored(deposit)),
+  );
+
+  addTool("read_stored_photo", "Shows the photo of gear in a stash.", { deposit: z.string() }, async ({ deposit }) => {
+    await readStored(deposit);
+    const photo = await openPhoto(env, () => findStored(db, person, deposit));
+    return photo ? photo.arrayBuffer() : refuse("This gear has no photo.");
+  });
+
+  addTool(
+    "list_depositable",
+    "Lists the gear whose deposit in a stash the person can record. Others can let them record more in Zaino itself.",
+    {},
+    async () => (await listDepositable(db, person)).map(describeDepositable),
+  );
+
+  addTool(
+    "deposit",
+    "Records that the gear's depositor left it in a stash. This ends their loan of it and makes nobody responsible for it.",
+    {
+      stash: z.string(),
+      gear: z.string().describe("The identifier from list_depositable"),
+      version,
+      pieces: itemFields.count.describe("How many pieces were left. Lent gear can only be left as a whole."),
+      day: z.string().describe("The day on which it was left there, such as 2026-03-05"),
+    },
+    async ({ stash, gear: id, version, pieces, day: typedDay }) => {
+      const space = await findSpace(db, person, stash);
+      const gear = await findDepositable(db, person, id);
+      if (space?.kind !== "stash" || !gear) refuse(nothingToSee);
+      const day = readDay(typedDay) ?? refuse(noDay);
+      const newId = crypto.randomUUID();
+      await recordDeposit(db, person, space, gear, { newId, pieces, day, seen: version });
+      const stored = await findStored(db, person, newId);
+      if (!stored) refuse("Nothing was recorded. Either the gear changed after you read it, or not that many pieces can be left. Read it again.");
+      return describeStored(stored);
+    },
+  );
+
+  addTool(
+    "withdraw",
+    "Records that the person took pieces out of a stash. They become their holder, and the owner stays the same.",
+    { deposit: z.string(), version, pieces: itemFields.count },
+    async ({ deposit, version, pieces }) => {
+      const gear = await readStored(deposit);
+      if (!gear.canTake) refuse(notInStash);
+      if (!(await withdraw(db, person, deposit, { newId: crypto.randomUUID(), pieces, seen: version }))) {
+        refuse("Nothing was taken. Either the gear changed after you read it, or fewer pieces are there. Read it again.");
+      }
+      return `Taken. ${person.name} is now the holder of what they took.`;
+    },
+  );
+
+  addTool(
+    "confirm_stored_sighting",
+    "Records that someone has just seen the gear in the stash and that its details are right. Use it only when the person says so.",
+    { deposit: z.string(), version },
+    async ({ deposit, version }) => {
+      if (!(await confirmStoredSighting(db, await openInStash(deposit), version))) refuse(changedSince("gear"));
+      return describeStored(await readStored(deposit));
+    },
+  );
+
+  addTool(
+    "change_stored_condition",
+    "Changes the condition of all pieces of a deposit. The answer can have a new identifier, because pieces that differ are kept apart.",
+    { deposit: z.string(), version, condition },
+    async ({ deposit, version, condition }) => {
+      await openInStash(deposit);
+      const changed = await changeStoredCondition(env, person, deposit, condition, changeOf(version));
+      return changed ? describeStored(changed) : refuse(changedSince("gear"));
     },
   );
 
@@ -437,6 +545,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
 }
 
 const instructions = `Zaino records the gear of people and associations. You act for one person and can do what they can.
+Gear in a stash has an owner, a depositor and a recorder, but nobody who is responsible for it until someone withdraws it.
 Every record has a version. Send the one you read last when you change the record.
 Only the person can confirm changes of access and of an item's owner, in Zaino itself. Tell them where, and read the record again to see whether they did.`;
 
@@ -454,7 +563,7 @@ const usable = <Entry extends object>(entry: Entry | { problem: string }) => ("p
 
 const changeOf = (version: string) => ({ seen: version, change: crypto.randomUUID() });
 
-const changedSince = (record: "item" | "kit" | "note" | "loan") =>
+const changedSince = (record: "item" | "kit" | "note" | "loan" | "gear") =>
   `Nothing was saved, because the ${record} changed after you read it. Read it again.`;
 
 const loanChanged = `${changedSince("loan")} ${unresolved}`;
@@ -465,13 +574,15 @@ function describeItems(owner: Space, items: Item[]) {
 
 /** What an agent sees of an item. The key of its photo stays on the server. */
 function describeItem(owner: Space, item: Item) {
-  const { photoKey, lastCheckedAt, lastChange, loans, ...facts } = item;
+  const { photoKey, lastCheckedAt, lastChange, loans, withdrawals, ...facts } = item;
   return {
     ...facts,
     owner: owner.name,
     holder: holderOf(item),
+    location: locationOf(item),
     onHand: onHand(item),
     loans: loans.map(describeLoan),
+    withdrawals: withdrawals.map(({ takenAt, ...withdrawal }) => ({ ...withdrawal, takenAt: moment(takenAt) })),
     availability: availability(item),
     lastChecked: lastCheckedAt && moment(lastCheckedAt),
     hasPhoto: photoKey !== null,
@@ -485,8 +596,35 @@ function describeLoan({ id, holder, count, lentAt, lastChange }: Loan) {
 }
 
 /** What the holder's agent sees of a loan. */
-function describeBorrowed({ photoKey, lentAt, lastChange, ownerId: _, isReturnOnly, ...facts }: BorrowedGear) {
-  return { ...facts, hasPhoto: photoKey !== null, since: moment(lentAt), canHandOver: !isReturnOnly, version: lastChange };
+function describeBorrowed({ photoKey, lentAt, lastChange, ownerId: _, lostSpace, ...facts }: BorrowedGear) {
+  return { ...facts, hasPhoto: photoKey !== null, since: moment(lentAt), canHandOver: lostSpace === null, version: lastChange };
+}
+
+/** What an agent sees of gear in a stash. The identifiers of its item and its owner stay on the server. */
+function describeStored(gear: StoredGear) {
+  const { id, stash, owner, name, count, weightGrams, distinction, condition, depositor, recorder, depositedOn, lastHolder } = gear;
+  return {
+    ...{ id, stash, owner, name, count, weightGrams, distinction, condition, depositor, recorder, depositedOn, lastHolder },
+    responsible: null, // Nobody is while it is stored.
+    lastChecked: gear.lastCheckedAt && moment(gear.lastCheckedAt),
+    availability: usability(condition),
+    hasPhoto: gear.photoKey !== null,
+    canCheck: gear.isInStash > 0,
+    canTake: gear.canTake > 0,
+    version: gear.lastChange,
+  };
+}
+
+/** What an agent sees of gear that its person can deposit, without the personal code of the depositor. */
+function describeDepositable(gear: DepositableGear) {
+  const { id, owner, name, count, weightGrams, distinction, condition, depositor } = gear;
+  return {
+    ...{ id, owner, name, count, weightGrams, distinction, condition, depositor },
+    lent: gear.loanId !== null,
+    allowedBy: gear.giver,
+    hasPhoto: gear.photoKey !== null,
+    version: gear.lastChange,
+  };
 }
 
 const moment = (seconds: number) => new Date(seconds * 1000).toISOString();

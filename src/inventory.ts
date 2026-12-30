@@ -20,13 +20,13 @@ export interface ItemDetails extends Difference {
   count: number;
   /** The weight of one piece. null when nobody has recorded it. */
   weightGrams: number | null;
-  /** Where the pieces that are not lent are. null when it is unknown. */
+  /** Where the pieces on hand are. null when it is unknown. */
   location: string | null;
 }
 
 /** What someone entered in the item form. */
 export interface ItemEntry extends ItemDetails {
-  /** Whether the owner has the pieces that are not lent. Otherwise their holder is unknown, as it always is for an association's. */
+  /** Whether the owner has the pieces on hand. Otherwise their holder is unknown, as it always is for an association's. */
   heldByOwner: boolean;
   /** A JPEG image, or null when nobody chose one. */
   photo: ArrayBuffer | null;
@@ -46,17 +46,44 @@ export interface Loan {
   lastChange: string;
 }
 
+/** Pieces of an item that are in a stash. */
+export interface StoredPieces {
+  /** The identifier of their deposit. */
+  id: string;
+  stash: string;
+  count: number;
+  /** The name of the last recorded holder before the deposit. null when it was unknown. */
+  lastHolder: string | null;
+}
+
+/** Pieces of an item that someone took out of a stash. */
+export interface Withdrawal {
+  stash: string;
+  count: number;
+  taker: string;
+  /** In seconds since 1970. */
+  takenAt: number;
+  depositor: string;
+  recorder: string;
+  /** The day of the deposit, such as 2026-03-05. */
+  depositedOn: string;
+}
+
 export interface Item extends ItemDetails {
   id: string;
   /** null while the item has no photo. Keep it on the server, because it can open the photo without signing in. */
   photoKey: string | null;
-  /** The name of the last recorded holder of the pieces that are not lent. null when it is unknown. */
+  /** The name of the last recorded holder of the pieces on hand. null when it is unknown. */
   holder: string | null;
   /** The outstanding loans, the oldest first. */
   loans: Loan[];
+  /** What is in stashes, the oldest deposit first. */
+  stored: StoredPieces[];
+  /** What was taken out of stashes, the latest first. */
+  withdrawals: Withdrawal[];
   /** When someone last confirmed a sighting, in seconds since 1970. null when nobody has. */
   lastCheckedAt: number | null;
-  /** The `change` of the form that last changed the item or one of its loans, or empty when none has. */
+  /** The `change` of the form that last changed the item, its loans or its deposits, or empty when none has. */
   lastChange: string;
 }
 
@@ -78,17 +105,30 @@ const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, 
   photo_key AS photoKey,
   (SELECT json_group_array(json_object('id', loans.id, 'count', loans.count, 'holderId', holder_id,
       'holder', coalesce(holder_name, people.name), 'lentAt', lent_at, 'lastChange', loans.last_change) ORDER BY lent_at, loans.rowid)
-    FROM loans LEFT JOIN people ON people.id = loans.holder_id WHERE item_id = items.id AND returned_at IS NULL) AS loans`;
+    FROM loans LEFT JOIN people ON people.id = loans.holder_id WHERE item_id = items.id AND returned_at IS NULL) AS loans,
+  (SELECT json_group_array(json_object('id', deposits.id, 'stash', spaces.name, 'count', deposits.count,
+      'lastHolder', coalesce(last_holder_name, people.name)) ORDER BY deposited_on, deposits.rowid)
+    FROM deposits JOIN spaces ON spaces.id = stash_id LEFT JOIN people ON people.id = last_holder_id
+    WHERE item_id = items.id AND deposits.count > 0) AS stored,
+  (SELECT json_group_array(json_object('stash', spaces.name, 'count', withdrawals.count, 'taker', taker.name, 'takenAt', taken_at,
+      'depositor', coalesce(depositor_name, depositor.name), 'recorder', recorder.name, 'depositedOn', deposited_on)
+      ORDER BY taken_at DESC, withdrawals.rowid DESC)
+    FROM withdrawals JOIN deposits ON deposits.id = deposit_id JOIN spaces ON spaces.id = stash_id
+    JOIN people AS taker ON taker.id = taker_id JOIN people AS recorder ON recorder.id = recorder_id
+    LEFT JOIN people AS depositor ON depositor.id = depositor_id
+    WHERE item_id = items.id) AS withdrawals`;
 
-type ItemRow = Omit<Item, "loans"> & { loans: string };
+type Lists = Pick<Item, "loans" | "stored" | "withdrawals">;
+type ItemRow = Omit<Item, keyof Lists> & Record<keyof Lists, string>;
 
 function readRow<Row extends ItemRow>(row: Row) {
-  const loans: Loan[] = JSON.parse(row.loans);
-  return { ...row, loans };
+  const lists: Lists = { loans: JSON.parse(row.loans), stored: JSON.parse(row.stored), withdrawals: JSON.parse(row.withdrawals) };
+  return { ...row, ...lists };
 }
 
-/** How many pieces of a row of `items` are lent. */
-export const lentPieces = "(SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)";
+/** How many pieces of a row of `items` are lent or in a stash. */
+export const awayPieces = `((SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)
+  + (SELECT coalesce(sum(deposits.count), 0) FROM deposits WHERE item_id = items.id))`;
 
 /** The usable content of an item form for this owner, or what its sender needs to correct. */
 export async function readItemEntry(owner: Space, form: Record<string, unknown>): Promise<ItemEntry | { problem: string }> {
@@ -186,19 +226,23 @@ export async function listItems(db: D1Database, owner: Space) {
   return results.map(readRow);
 }
 
-export function lentCount({ loans }: Pick<Item, "loans">) {
-  return loans.reduce((total, { count }) => total + count, 0);
-}
+const piecesIn = (parts: { count: number }[]) => parts.reduce((total, { count }) => total + count, 0);
 
-/** How many pieces are not lent. */
+export const lentCount = ({ loans }: Pick<Item, "loans">) => piecesIn(loans);
+
+export const storedCount = ({ stored }: Pick<Item, "stored">) => piecesIn(stored);
+
+/** How many pieces are neither lent nor in a stash. */
 export function onHand(item: Item) {
-  return item.count - lentCount(item);
+  return item.count - lentCount(item) - storedCount(item);
 }
 
 /** Why the item cannot stand for only this many pieces. null when it can. */
 export function countProblem(item: Item, count: number) {
-  const lent = lentCount(item);
-  return count < lent ? `${lent} ${lent === 1 ? "piece is" : "pieces are"} lent, so the count cannot be lower than that.` : null;
+  const away = item.count - onHand(item);
+  return count < away
+    ? `${away} ${away === 1 ? "piece is" : "pieces are"} lent or in a stash, so the count cannot be lower than that.`
+    : null;
 }
 
 /** What the loans of one holder have in common. Two people with an account can have the same name. */
@@ -206,21 +250,50 @@ export const holderKey = ({ holderId, holder }: Loan) => holderId ?? `without an
 
 /** The name of the last recorded holder, or how many pieces each one has. null when it is unknown. */
 export function holderOf(item: Item) {
-  const kept = onHand(item) > 0 ? [{ holder: item.holder, count: onHand(item) }] : [];
-  const lent = [...Map.groupBy(item.loans, holderKey).values()].map((loans) => ({ holder: loans[0].holder, count: lentCount({ loans }) }));
-  const shares = [...kept, ...lent];
-  if (shares.length === 1) return shares[0].holder;
-  return shares.map(({ holder, count }) => `${holder ?? "Unknown"}: ${count}`).join(", ");
+  const kept = { key: item.holder && "on hand", name: item.holder, count: onHand(item) };
+  const lent = item.loans.map((loan) => ({ key: holderKey(loan), name: loan.holder, count: loan.count }));
+  const stored = item.stored.map(({ lastHolder, count }) => {
+    const name = lastHolder && `${lastHolder} until stored`;
+    return { key: name, name, count };
+  });
+  return describeShares([kept, ...lent, ...stored]);
+}
+
+/** Where the item is, or how many pieces are where. null when it is unknown. */
+export function locationOf(item: Item) {
+  // What is recorded about pieces on hand still tells where the item belongs while all of it is lent.
+  if (lentCount(item) === item.count) return item.location;
+  const kept = { key: item.location, name: item.location, count: onHand(item) };
+  return describeShares([kept, ...item.stored.map(({ stash, count }) => ({ key: stash, name: stash, count }))]);
+}
+
+/** The pieces with the same key belong together. An unknown name is null. */
+function describeShares(parts: { key: string | null; name: string | null; count: number }[]) {
+  const shares = [...Map.groupBy(parts.filter(({ count }) => count > 0), ({ key }) => key).values()];
+  if (shares.length === 1) return shares[0][0].name;
+  return shares.map((share) => `${share[0].name ?? "Unknown"}: ${piecesIn(share)}`).join(", ");
+}
+
+/** Whether gear in this condition can be used where it is. */
+export function usability(condition: Condition | null) {
+  if (condition === "broken" || condition === "spoiled") return "Unavailable";
+  return condition ? "Available" : "Unknown";
+}
+
+/** How many pieces can surely be used now, on hand or in a stash. */
+export function usableCount(item: Item) {
+  if (usability(item.condition) !== "Available") return 0;
+  return storedCount(item) + (item.holder && item.location ? onHand(item) : 0);
 }
 
 /**
- * Whether the owner can now use the pieces that are not lent. An unknown fact leaves that open, unless the condition
- * already rules it out.
+ * Whether the pieces that are not lent can be used now. An unknown fact leaves that open, unless the condition already
+ * rules it out.
  */
 export function availability(item: Item) {
-  const { condition, holder, location } = item;
-  if (condition === "broken" || condition === "spoiled" || onHand(item) === 0) return "Unavailable";
-  return condition && holder && location ? "Available" : "Unknown";
+  if (lentCount(item) === item.count) return "Unavailable";
+  const usable = usability(item.condition);
+  return usable === "Available" && usableCount(item) === 0 ? "Unknown" : usable;
 }
 
 /** The known weight of all pieces, and how many pieces have none recorded. */
@@ -256,7 +329,7 @@ function editableColumns(owner: Space, entry: ItemEntry) {
 }
 
 /** null when the item does not exist or belongs to someone else. */
-export async function findItem(db: D1Database, owner: Space, id: string) {
+export async function findItem(db: D1Database, owner: Pick<Space, "id">, id: string) {
   const row = await db.prepare(`SELECT ${itemColumns} FROM items WHERE id = ? AND owner_id = ?`).bind(id, owner.id).first<ItemRow>();
   return row && readRow(row);
 }
@@ -313,7 +386,7 @@ export async function editItem(env: Env, owner: Space, id: string, entry: ItemEn
 /** Changes the condition of all the item's pieces. Returns false and changes nothing in the same case as `editItem`. */
 export async function changeCondition(
   db: D1Database,
-  owner: Space,
+  owner: Pick<Space, "id">,
   id: string,
   condition: Condition | null,
   { seen, change }: Change,
@@ -347,23 +420,30 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
  * Makes some of the item's pieces an item of their own, in the same kits and with a copy of the photo. It keeps the last
  * checked date, because splitting is not a sighting. Changes nothing if no piece would be left, too few are on hand, the
  * new identifier is taken or the item has changed since the form was opened, so a form that is sent twice splits once.
+ *
+ * With `depositId` the pieces are all those of that deposit instead of some on hand. They stay in the stash, as a deposit
+ * with the new identifier and the same facts.
  */
-export async function splitItem(env: Env, owner: Space, id: string, entry: SplitEntry) {
+export async function splitItem(env: Env, owner: Pick<Space, "id">, id: string, entry: SplitEntry, depositId?: string) {
   const photo = await openPhoto(env, () => findItem(env.DB, owner, id));
   await savePhoto(env, photo && (await photo.arrayBuffer()), async (photoKey) => {
-    // changes() makes the insert depend on whether the update took the pieces away.
+    const isThere = depositId
+      ? "EXISTS (SELECT 1 FROM deposits WHERE id = ?6 AND item_id = items.id AND deposits.count = ?1)"
+      : `count - ${awayPieces} >= ?1`;
+    // changes() makes each statement depend on whether the one before it did something.
     const [, split] = await env.DB.batch([
       env.DB.prepare(
         `UPDATE items SET count = count - ?1, last_change = ?4
-         WHERE id = ?2 AND owner_id = ?3 AND last_change = ?5 AND count > ?1 AND count - ${lentPieces} >= ?1
+         WHERE id = ?2 AND owner_id = ?3 AND last_change = ?5 AND count > ?1 AND ${isThere}
            AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
-      ).bind(entry.pieces, id, owner.id, entry.newId, entry.seen),
+      ).bind(entry.pieces, id, owner.id, entry.newId, entry.seen, ...(depositId ? [depositId] : [])),
       env.DB.prepare(
         `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, holder_id, location,
            last_checked_at, photo_key)
          SELECT ?, owner_id, name, ?, weight_grams, ?, ?, holder_id, location, last_checked_at, ?
          FROM items WHERE id = ? AND changes() = 1`,
       ).bind(entry.newId, entry.pieces, entry.distinction, entry.condition, photoKey, id),
+      ...(depositId ? moveDeposit(env.DB, depositId, entry.newId) : []),
       env.DB.prepare(
         "INSERT INTO kit_items (kit_id, item_id) SELECT kit_id, ? FROM kit_items WHERE item_id = ? AND changes() = 1",
       ).bind(entry.newId, id),
@@ -376,16 +456,40 @@ export async function splitItem(env: Env, owner: Space, id: string, entry: Split
   });
 }
 
+/** Makes what is left of the deposit one of the new item. What was taken from it before stays in the history of the other. */
+function moveDeposit(db: D1Database, id: string, newId: string) {
+  return [
+    db
+      .prepare(
+        `INSERT INTO deposits (id, item_id, stash_id, count, depositor_id, depositor_name, recorder_id, deposited_on,
+           last_holder_id, last_holder_name, last_checked_at)
+         SELECT ?1, ?1, stash_id, count, depositor_id, depositor_name, recorder_id, deposited_on,
+           last_holder_id, last_holder_name, last_checked_at
+         FROM deposits WHERE id = ?2 AND changes() = 1`,
+      )
+      .bind(newId, id),
+    db.prepare("UPDATE deposits SET count = 0 WHERE id = ? AND changes() = 1").bind(id),
+  ];
+}
+
 /**
  * Records that someone has just seen the item and that its details are right. Returns false and changes nothing if the
  * details have changed since they were shown.
  */
 export async function confirmSighting(db: D1Database, owner: Space, id: string, seen: string) {
-  const { meta } = await db
-    .prepare("UPDATE items SET last_checked_at = unixepoch() WHERE id = ? AND owner_id = ? AND last_change = ?")
-    .bind(id, owner.id, seen)
-    .run();
-  return meta.changes > 0;
+  const [update] = await db.batch([
+    db
+      .prepare("UPDATE items SET last_checked_at = unixepoch() WHERE id = ? AND owner_id = ? AND last_change = ?")
+      .bind(id, owner.id, seen),
+    // Whoever saw the item saw what is in a stash only if all of it is there.
+    db
+      .prepare(
+        `UPDATE deposits SET last_checked_at = unixepoch()
+         WHERE changes() = 1 AND item_id = ?1 AND count = (SELECT items.count FROM items WHERE items.id = ?1)`,
+      )
+      .bind(id),
+  ]);
+  return update.meta.changes > 0;
 }
 
 /**

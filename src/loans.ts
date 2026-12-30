@@ -1,4 +1,4 @@
-import { holderKey, lentPieces, longestText, noPieces, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
+import { awayPieces, holderKey, longestText, noPieces, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
 import type { Person } from "./sessions";
 import { listSharedSpaces, nobodyHasCode, personalSpace, type Space } from "./spaces";
 
@@ -10,18 +10,27 @@ export interface BorrowedGear
   ownerId: string | null;
   /** The name of the owner. */
   owner: string;
-  /** Not 0 when it belongs to an association that the holder has lost access to. The holder can then only return it. */
-  isReturnOnly: number;
+  /**
+   * The name of the association that owns it, or of the stash that it was taken from, if the holder has lost access there
+   * and can therefore only return it. Otherwise null.
+   */
+  lostSpace: string | null;
 }
 
 /** Someone who takes gear. Only one of these is known: who they are here, or the name of someone without an account. */
 type Recipient = { id: string; name: null } | { id: null; name: string };
 
+/** `BorrowedGear.lostSpace` for a row of `loans` joined to its row of `items`. */
+export const lostSpace = `(SELECT name FROM former_access JOIN spaces ON spaces.id = space_id
+  WHERE person_id = loans.holder_id
+    AND space_id IN (items.owner_id,
+      (SELECT stash_id FROM withdrawals JOIN deposits ON deposits.id = deposit_id WHERE withdrawals.id = loans.id))
+    AND NOT EXISTS (SELECT 1 FROM access WHERE access.space_id = spaces.id AND access.person_id = loans.holder_id))`;
+
 const borrowedGear = `SELECT loans.id, loans.count, lent_at AS lentAt, loans.last_change AS lastChange, coalesce(gear, items.name) AS name,
     weight_grams AS weightGrams, distinction, condition, photo_key AS photoKey, owner_id AS ownerId,
     coalesce(owner_name, spaces.name, people.name) AS owner,
-    EXISTS (SELECT 1 FROM former_access WHERE space_id = owner_id AND person_id = loans.holder_id)
-      AND NOT EXISTS (SELECT 1 FROM access WHERE space_id = owner_id AND person_id = loans.holder_id) AS isReturnOnly
+    ${lostSpace} AS lostSpace
   FROM loans LEFT JOIN items ON items.id = item_id
   LEFT JOIN spaces ON spaces.id = items.owner_id LEFT JOIN people ON people.id = items.owner_id
   WHERE returned_at IS NULL AND loans.holder_id = ?`;
@@ -126,7 +135,7 @@ export async function lend(
   const [, , lent] = await db.batch([
     db
       .prepare(
-        `UPDATE items SET last_change = ?1 WHERE id = ?2 AND owner_id = ?3 AND last_change = ?4 AND count - ${lentPieces} >= ?5
+        `UPDATE items SET last_change = ?1 WHERE id = ?2 AND owner_id = ?3 AND last_change = ?4 AND count - ${awayPieces} >= ?5
            AND NOT EXISTS (SELECT 1 FROM loans WHERE id = ?1)`,
       )
       .bind(newId, itemId, owner.id, seen, pieces),
@@ -142,7 +151,7 @@ export async function lend(
 export const unresolved = "If the holder is wrong, settle it with each other first, because Zaino cannot tell who is right.";
 
 /** Provisional: whether someone who lost access may still hand the gear over is not decided. */
-export const onlyReturn = ({ owner }: BorrowedGear) => `You no longer have access to ${owner}, so you can only return its gear.`;
+export const onlyReturn = (space: string) => `You no longer have access to ${space}, so you can only return its gear.`;
 
 /**
  * Records that the holder gave the gear to someone, who is then responsible for it. Returns false and changes nothing for
@@ -181,7 +190,7 @@ export async function returnLoan(db: D1Database, party: Pick<Space, "id">, id: s
     db
       .prepare(
         `UPDATE items SET last_change = ?1, holder_id = CASE
-           WHEN count = ${lentPieces} + (SELECT loans.count FROM loans WHERE loans.id = ?2)
+           WHEN count = ${awayPieces} + (SELECT loans.count FROM loans WHERE loans.id = ?2)
            THEN (SELECT people.id FROM people WHERE people.id = owner_id) ELSE holder_id END
          WHERE changes() = 1 AND id = (SELECT item_id FROM loans WHERE loans.id = ?2)`,
       )

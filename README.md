@@ -33,7 +33,7 @@ Only someone at this computer can start an association or a stash, because it ne
 
 The administrators then open it in the app and use **Access** to add contributors or other administrators by their personal codes, and to revoke access. The code only names a person and opens nothing. The last administrator cannot be removed, until it is decided who may appoint a successor.
 
-What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. Only administrators change anything else.
+What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. In a stash they also record deposits and withdrawals. Only administrators change anything else.
 
 ### Lend and borrow gear
 
@@ -42,6 +42,20 @@ Open an item and press **Lend** to record who takes how many of its pieces. Name
 **Borrowed gear** lists what you have and others own. There you record that you returned it or handed it over, and gear that you borrowed from someone without an account. Nobody has to confirm any of this. If the loan has changed since you opened the page, Zaino saves nothing and keeps the recorded holder.
 
 Borrowing opens nothing else of the owner's. Someone who loses access to an association can still see and return its gear that they have, but not hand it over. This and accepting records without a confirmation are provisional.
+
+### Keep gear in a stash
+
+A stash holds gear of several owners. Open it under **Associations and stashes** and press **Record a deposit** to choose the gear, how many pieces and the day. You can choose
+
+- what is on hand in your own inventory or in that of an association you can access
+- what you borrowed, or what is lent from an inventory that you manage
+- what someone else lets you record
+
+For the last one, whoever has the gear or manages it in its inventory opens it, presses **Let someone record that you left it in a stash** and enters your personal code. That covers one deposit of that gear and shows you nothing else of its owner's. They can take it back until you use it. An agent cannot give this permission.
+
+A deposit keeps the owner, who left the gear, who recorded it and the day apart. It ends the loan of whoever left borrowed gear and makes nobody responsible while the gear is stored. Everyone with a role in the stash can check the gear, change its condition and take it with **I have taken it**, which makes them its holder. If only some of an owner's identical pieces are stored and their condition changes, they become an item of their own.
+
+Owners find their gear under **Gear in stashes** and can take it back without a role in the stash, but see nothing else there. Its item page keeps who took it. Someone who loses access to a stash can still see and return what they took. All of this is provisional, and gear borrowed from someone without an account cannot be deposited yet.
 
 ### Connect an agent
 

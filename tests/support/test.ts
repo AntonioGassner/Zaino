@@ -229,3 +229,36 @@ export async function addNoteDirectly(person: APIRequestContext, gear: string, a
   expect(added.status()).toBe(200);
   return `/notes/${opened.id}`;
 }
+
+/** Lets someone record the deposit of all pieces of the item or the loan at this path, with direct requests. */
+export async function permitDirectly(giver: APIRequestContext, gear: string, recorder: APIRequestContext) {
+  const path = `/gear/${gear.split("/").at(-1)}/permission`;
+  const page = await (await giver.get(path)).text();
+  const pieces = page.match(/name="pieces" value="(\d+)"/)![1];
+  const form = { ...hiddenFields(page), person: await personalCode(recorder), pieces };
+  const permitted = await giver.post(path, { form });
+  expect(permitted.status()).toBe(200);
+}
+
+/** The path of the form that records the deposit of gear with this name, as the person finds it at the stash. */
+export async function depositForm(recorder: APIRequestContext, stash: string, name: string) {
+  const page = await (await recorder.get(`${stash}/deposits/new`)).text();
+  const choices = [...page.matchAll(/<a href="([^"]*\/deposits\/new\/[^"]+)">(.*?)<\/a>/gs)];
+  return choices.find(([, , text]) => text.includes(name))![1];
+}
+
+/** Records a deposit with direct requests and returns its path. */
+export async function depositDirectly(recorder: APIRequestContext, stash: string, name: string, pieces = "1", day = "2026-03-05") {
+  const path = await depositForm(recorder, stash, name);
+  const recorded = await recorder.post(path, { form: { ...(await openForm(recorder, path)), pieces, day } });
+  expect(recorded.status()).toBe(200);
+  return new URL(recorded.url()).pathname;
+}
+
+/** Takes pieces of a deposit with direct requests, and returns the path of the loan if the taker does not own them. */
+export async function withdrawDirectly(taker: APIRequestContext, deposit: string, pieces = "1") {
+  const opened = await openForm(taker, deposit);
+  const taken = await taker.post(`${deposit}/withdraw`, { form: { ...opened, pieces } });
+  expect(taken.status()).toBe(200);
+  return `/loans/${opened.id}`;
+}
