@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { describeFailure } from "./failures";
 import { isJpeg } from "./jpeg";
 import type { Person } from "./sessions";
 
@@ -74,14 +75,15 @@ export function withoutPhoto(items: Item[]) {
 
 /** Adding the same identifier again changes nothing, so a form that is sent twice adds one item. */
 export async function addItem(env: Env, owner: Person, id: string, { name, weightGrams, photo }: ItemEntry) {
-  const photoKey = photo && (await storePhoto(env, photo));
-  const { meta } = await env.DB.prepare(
-    `INSERT INTO items (id, owner_id, name, weight_grams, photo_key) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (id) DO NOTHING`,
-  )
-    .bind(id, owner.id, name, weightGrams, photoKey)
-    .run();
-  if (photoKey && meta.changes === 0) await env.PHOTOS.delete(photoKey);
+  await savePhoto(env, photo, async (photoKey) => {
+    const { meta } = await env.DB.prepare(
+      `INSERT INTO items (id, owner_id, name, weight_grams, photo_key) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO NOTHING`,
+    )
+      .bind(id, owner.id, name, weightGrams, photoKey)
+      .run();
+    return meta.changes === 0 ? photoKey : null;
+  });
 }
 
 /** null when the item does not exist or belongs to someone else. */
@@ -91,21 +93,44 @@ export async function findItem(db: D1Database, owner: Person, id: string) {
 
 /** Keeps the current photo unless the entry has another one, which then replaces it. */
 export async function editItem(env: Env, owner: Person, id: string, { name, weightGrams, photo }: ItemEntry) {
-  const photoKey = photo && (await storePhoto(env, photo));
-  // One transaction, so that saving twice at once leaves no replaced photo behind.
-  const [before] = await env.DB.batch<{ photoKey: string | null }>([
-    env.DB.prepare("SELECT photo_key AS photoKey FROM items WHERE id = ? AND owner_id = ?").bind(id, owner.id),
-    env.DB.prepare(
-      "UPDATE items SET name = ?, weight_grams = ?, photo_key = coalesce(?, photo_key) WHERE id = ? AND owner_id = ?",
-    ).bind(name, weightGrams, photoKey, id, owner.id),
-  ]);
-  const replaced = before.results[0].photoKey;
-  if (photoKey && replaced) await env.PHOTOS.delete(replaced);
+  await savePhoto(env, photo, async (photoKey) => {
+    // One transaction, so that saving twice at once leaves no replaced photo behind.
+    const [before] = await env.DB.batch<{ photoKey: string | null }>([
+      env.DB.prepare("SELECT photo_key AS photoKey FROM items WHERE id = ? AND owner_id = ?").bind(id, owner.id),
+      env.DB.prepare(
+        "UPDATE items SET name = ?, weight_grams = ?, photo_key = coalesce(?, photo_key) WHERE id = ? AND owner_id = ?",
+      ).bind(name, weightGrams, photoKey, id, owner.id),
+    ]);
+    return photoKey && before.results[0].photoKey;
+  });
 }
 
-/** Every photo gets a new key, so a failed save never touches the current one. */
-async function storePhoto(env: Env, photo: ArrayBuffer) {
+/**
+ * Stores the photo, if there is one, under a new key, so a failed save never touches the current one. `saveItem` gets
+ * that key and returns the one that no item uses any more.
+ */
+async function savePhoto(
+  env: Env,
+  photo: ArrayBuffer | null,
+  saveItem: (photoKey: string | null) => Promise<string | null>,
+) {
+  if (!photo) {
+    await saveItem(null);
+    return;
+  }
   const key = crypto.randomUUID();
   await env.PHOTOS.put(key, photo);
-  return key;
+  const unused = await saveItem(key).catch(async (error: unknown) => {
+    // The connection can fail after the database has saved the item, which then needs its photo.
+    if (!(await env.DB.prepare("SELECT 1 FROM items WHERE photo_key = ?").bind(key).first())) await removePhoto(env, key);
+    throw error;
+  });
+  if (unused) await removePhoto(env, unused);
+}
+
+/** The item is saved or refused by now. A photo left behind concerns whoever runs Zaino, not the person saving. */
+async function removePhoto(env: Env, key: string) {
+  await env.PHOTOS.delete(key).catch((error: Error) => {
+    console.error(`A photo that no item uses is still stored: ${describeFailure(error)}`);
+  });
 }

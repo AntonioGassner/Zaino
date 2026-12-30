@@ -49,3 +49,32 @@ test("a failure of the photo storage is logged with its cause and nothing privat
   await expect.poll(log).toContain("The item's photo is missing from storage");
   expect(log()).not.toMatch(/Example lamp|lamp\.jpg|Ada/);
 });
+
+test("when an item cannot be saved, its new photo is not kept and the current one stays", async ({ ada, app }) => {
+  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const stored = storedPhotos(app);
+  const added = { ...(await openAddForm(ada)), ...entry(bluePhoto) };
+
+  for (const [action, path, multipart] of [["UPDATE", lamp, entry(bluePhoto)], ["INSERT", "/items", added]] as const) {
+    alter(app, "d1/miniflare-D1DatabaseObject", `CREATE TRIGGER broken BEFORE ${action} ON items BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+    expect((await ada.post(path, { multipart })).status()).toBe(500);
+    alter(app, "d1/miniflare-D1DatabaseObject", "DROP TRIGGER broken");
+    await expect.poll(() => storedPhotos(app)).toBe(stored);
+  }
+
+  expect(await (await ada.get(`${lamp}/photo`)).body()).toEqual(redPhoto.buffer);
+});
+
+test("a saved change is not reported as a failure when the old photo cannot be removed", async ({ ada, app }) => {
+  const lamp = await addItemDirectly(ada, "Example lamp", "", redPhoto);
+  const earlier = app.log().length;
+  alter(app, "r2/miniflare-R2BucketObject", "CREATE TRIGGER stuck BEFORE DELETE ON _mf_objects BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+
+  const saved = await ada.post(lamp, { multipart: { ...entry(bluePhoto), weight: "100" } });
+
+  alter(app, "r2/miniflare-R2BucketObject", "DROP TRIGGER stuck");
+  expect(saved.status()).toBe(200);
+  expect(await saved.text()).toContain("100 g");
+  expect(await (await ada.get(`${lamp}/photo`)).body()).toEqual(bluePhoto.buffer);
+  await expect.poll(() => app.log().slice(earlier)).toContain("A photo that no item uses is still stored: delete: ");
+});
