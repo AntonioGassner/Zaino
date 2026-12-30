@@ -148,20 +148,42 @@ const inventoryState = "(SELECT json_group_array(id || ' ' || last_change ORDER 
 
 /** null unless it is the person's own import into an inventory that they manage. */
 export async function openImport(db: D1Database, person: Person, id: string): Promise<OpenImport | null> {
-  const draft = await db
-    .prepare("SELECT space_id AS spaceId, list FROM imports WHERE id = ? AND person_id = ? AND expires_at > unixepoch()")
-    .bind(id, person.id)
-    .first<{ spaceId: string; list: string }>();
-  const space = draft && (await findSpace(db, person, draft.spaceId));
-  if (!space || !canManage(space)) return null;
+  const [plan] = await openImports(db, person, [id]);
+  return plan ?? null;
+}
+
+/** Those of the imports that `openImport` opens. Reads each inventory once. */
+export async function openImports(db: D1Database, person: Person, ids: string[]): Promise<OpenImport[]> {
+  const { results: drafts } = await db
+    .prepare(
+      `SELECT id, space_id AS spaceId, list FROM imports
+       WHERE id IN (SELECT value FROM json_each(?)) AND person_id = ? AND expires_at > unixepoch()`,
+    )
+    .bind(JSON.stringify(ids), person.id)
+    .all<{ id: string; spaceId: string; list: string }>();
+  const plans = [...Map.groupBy(drafts, ({ spaceId }) => spaceId)].map(async ([spaceId, drafts]) => {
+    const space = await findSpace(db, person, spaceId);
+    if (!space || !canManage(space)) return [];
+    const inventory = await readInventory(db, space);
+    return Promise.all(drafts.map(({ id, list }) => planImport(id, space, JSON.parse(list), inventory)));
+  });
+  return (await Promise.all(plans)).flat();
+}
+
+/** What imports are compared with. */
+async function readInventory(db: D1Database, space: Space) {
   // Read before the items, so that a change in between counts as one.
   const { state } = (await db.prepare(`SELECT ${inventoryState} AS state`).bind(space.id).first<{ state: string }>())!; // Always one row.
   const [items, { results: imported }] = await Promise.all([
     listItems(db, space),
     db.prepare("SELECT row_key AS key, item_id AS itemId FROM imported_rows WHERE space_id = ?").bind(space.id).all<{ key: string; itemId: string }>(),
   ]);
-  const { rows: listed, leftOut }: List = JSON.parse(draft.list);
-  const rows = planRows(listed, items, new Map(imported.map(({ key, itemId }) => [key, itemId])));
+  return { state, items, imported: new Map(imported.map(({ key, itemId }) => [key, itemId])) };
+}
+
+async function planImport(id: string, space: Space, { rows: listed, leftOut }: List, inventory: Awaited<ReturnType<typeof readInventory>>) {
+  const { state, items, imported } = inventory;
+  const rows = planRows(listed, items, imported);
   const shown = rows.map((row) => {
     if (row.group === "new") return row.group;
     if (row.group === "matching") return [row.item.id, row.differences];

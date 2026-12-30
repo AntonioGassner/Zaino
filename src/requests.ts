@@ -1,4 +1,4 @@
-import { applyImport, decide, importGone, openImport, type Choices, type Decision, type OpenImport } from "./imports";
+import { applyImport, decide, importGone, openImports, type Choices, type Decision, type OpenImport } from "./imports";
 import { correctOwner, findItems, type Item } from "./inventory";
 import type { Person } from "./sessions";
 import {
@@ -111,14 +111,16 @@ async function openChanges(db: D1Database, person: Person, changes: SensitiveCha
   const [items, candidates, plans] = await Promise.all([
     findItems(db, spaces, changes.flatMap((change) => (change.kind === "owner" ? change.item : []))),
     findCandidates(db, changes.filter((change) => change.kind === "grant" || change.kind === "revoke")),
-    Promise.all(changes.map((change) => (change.kind === "import" ? openImport(db, person, change.import) : null))),
+    openImports(db, person, changes.flatMap((change) => (change.kind === "import" ? change.import : []))),
   ]);
-  return changes.map((change, index) =>
-    change.kind === "import" ? openImportChange(change, plans[index]) : openChange(change, spaces, items, candidates),
+  return changes.map((change) =>
+    change.kind === "import"
+      ? openImportChange(change, plans.find(({ id }) => id === change.import))
+      : openChange(change, spaces, items, candidates),
   );
 }
 
-function openImportChange(choices: Choices, plan: OpenImport | null): OpenChange | { problem: string } {
+function openImportChange(choices: Choices, plan?: OpenImport): OpenChange | { problem: string } {
   if (!plan) return { problem: importGone };
   const decided = decide(plan, choices);
   return "problem" in decided ? decided : { kind: "import", plan, choices, ...decided };
