@@ -136,12 +136,13 @@ interface TypedItem {
 function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; button: string; children?: Child }) {
   const { action, typed, problem, button, children } = props;
   return (
-    <form method="post" action={action}>
+    // Browsers would otherwise suggest what one person typed to the next person on the same phone.
+    <form method="post" action={action} autocomplete="off">
       {children}
       {problem && <p role="alert">{problem}</p>}
       <label>
         Name
-        <input name="name" value={text(typed?.name)} required maxlength={longestName} autocomplete="off" />
+        <input name="name" value={text(typed?.name)} required maxlength={longestName} />
       </label>
       <label>
         Weight in grams

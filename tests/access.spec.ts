@@ -114,6 +114,12 @@ test("a refused sign-in says that whoever was signed in still is", async ({ ada 
   expect(await (await ada.get("/")).text()).toContain("Ada&#39;s inventory");
 });
 
+test("the item forms ask the browser not to remember what was typed", async ({ ada }) => {
+  for (const path of [await addItemDirectly(ada, "Example lamp"), "/items/new"]) {
+    expect(await (await ada.get(path)).text()).toMatch(/<form[^>]* autocomplete="off"/);
+  }
+});
+
 test("another website cannot change Ada's lamp through her browser", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, "Example lamp");
 
