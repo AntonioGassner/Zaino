@@ -292,19 +292,17 @@ test("a listed count replaces the live one only while no more pieces are away", 
   expect(await (await ada.get(slings)).text()).toMatch(/<dt>Count<\/dt><dd>4/);
 });
 
-test("importing a large list again keeps its distinct count", async ({ ada }, info) => {
+test("importing a large list again keeps its distinct count", async ({ ada }) => {
   const rows = Array.from({ length: 2_000 }, (_, index) => `"Example gear, ""no. ${index + 1}""";${index % 10 === 0 ? "" : 100};good`);
   const list = ["\uFEFFName;Weight_grams;Condition", ...rows, ";;", ""].join("\r\n");
-  const file = listFile(info, list);
 
   for (const groups of [/New \(2000\).*Matching \(0\)/s, /New \(0\).*Matching \(2000\)/s]) {
-    expect(await importDirectly(ada, "", readFileSync(file, "utf8"))).toMatch(groups);
+    expect(await importDirectly(ada, "", list)).toMatch(groups);
     const inventory = await (await ada.get("/")).text();
     expect(inventory).toContain("180000 g known, 200 weights missing");
     expect(inventory.match(/<li>/g)).toHaveLength(2_000);
     expect(inventory).toContain("Example gear, &quot;no. 2000&quot;");
   }
-  expect(readFileSync(file, "utf8")).toBe(list);
 });
 
 test("a malformed list is refused without repeating it or changing anything", async ({ app, ada }) => {
