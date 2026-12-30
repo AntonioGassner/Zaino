@@ -8,6 +8,7 @@
   "scripts": {
     "db:init": "wrangler d1 migrations apply zaino --local",
     "dev": "node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js dev",
+    "space:add": "node scripts/add-space.ts",
     "provider": "node tests/support/provider.ts",
     "test": "playwright test",
     "test:smoke": "playwright test smoke.spec",

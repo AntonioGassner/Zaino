@@ -8,5 +8,5 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true
   },
-  "include": [".", "../playwright.config.ts"]
+  "include": [".", "../scripts", "../playwright.config.ts"]
 }

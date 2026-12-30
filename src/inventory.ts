@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import { describeFailure, LoggableFailure } from "./failures";
 import { isJpeg } from "./jpeg";
-import type { Person } from "./sessions";
+import type { Space } from "./spaces";
 
 export const conditions = ["good", "worn", "broken", "spoiled"] as const;
 export type Condition = (typeof conditions)[number];
@@ -26,7 +26,7 @@ export interface ItemDetails extends Difference {
 
 /** What someone entered in the item form. */
 export interface ItemEntry extends ItemDetails {
-  /** Whether the owner has the item. Otherwise its holder is unknown. */
+  /** Whether the owner has the item. Otherwise its holder is unknown, as it always is for an association's item. */
   heldByOwner: boolean;
   /** A JPEG image, or null when nobody chose one. */
   photo: ArrayBuffer | null;
@@ -61,9 +61,9 @@ const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, 
   (SELECT name FROM people WHERE id = holder_id) AS holder, last_checked_at AS lastCheckedAt, last_change AS lastChange,
   photo_key AS photoKey`;
 
-/** The usable content of a submitted item form, or what its sender needs to correct. */
-export async function readItemEntry(form: Record<string, unknown>): Promise<ItemEntry | { problem: string }> {
-  const details = readItemDetails(form);
+/** The usable content of an item form for this owner, or what its sender needs to correct. */
+export async function readItemEntry(owner: Space, form: Record<string, unknown>): Promise<ItemEntry | { problem: string }> {
+  const details = readItemDetails(owner, form);
   if ("problem" in details) return details;
   const photo = await readPhoto(form.photo);
   return photo && "problem" in photo ? photo : { ...details, photo };
@@ -76,7 +76,7 @@ async function readPhoto(field: unknown): Promise<ArrayBuffer | { problem: strin
   return photo && isJpeg(new Uint8Array(photo)) ? photo : { problem: "Choose a JPEG photo of up to 10 MB." };
 }
 
-function readItemDetails(form: Record<string, unknown>): Omit<ItemEntry, "photo"> | { problem: string } {
+function readItemDetails(owner: Space, form: Record<string, unknown>): Omit<ItemEntry, "photo"> | { problem: string } {
   const name = readText(form.name);
   if (!name) return { problem: `Give the item a name of up to ${longestText} characters.` };
   const count = readWholeNumber(form.count, highestCount);
@@ -87,10 +87,11 @@ function readItemDetails(form: Record<string, unknown>): Omit<ItemEntry, "photo"
   }
   const difference = readDifference(form);
   if ("problem" in difference) return difference;
-  if (form.holder !== "owner" && form.holder !== "") return { problem: "Say that you have the item, or that its holder is unknown." };
+  const holder = owner.kind === "personal" ? form.holder : ""; // Only a person can have an item.
+  if (holder !== "owner" && holder !== "") return { problem: "Say that you have the item, or that its holder is unknown." };
   const location = readText(form.location);
   if (location === undefined) return { problem: `Describe where the item is in up to ${longestText} characters.` };
-  return { name, count, weightGrams, ...difference, heldByOwner: form.holder === "owner", location: location || null };
+  return { name, count, weightGrams, ...difference, heldByOwner: holder === "owner", location: location || null };
 }
 
 /** What someone entered to split pieces off an item. */
@@ -112,9 +113,14 @@ export function readSplitEntry(form: Record<string, unknown>): SplitEntry | { pr
 function readDifference(form: Record<string, unknown>): Difference | { problem: string } {
   const distinction = readText(form.distinction);
   if (distinction === undefined) return { problem: `Describe what sets the item apart in up to ${longestText} characters.` };
+  const condition = readCondition(form);
+  return "problem" in condition ? condition : { distinction: distinction || null, ...condition };
+}
+
+/** The usable content of a submitted condition form, or what its sender needs to correct. */
+export function readCondition(form: Record<string, unknown>): Pick<Difference, "condition"> | { problem: string } {
   const condition = conditions.find((known) => known === form.condition) ?? null;
-  if (!condition && form.condition !== "") return { problem: "Choose one of the listed conditions." };
-  return { distinction: distinction || null, condition };
+  return condition || form.condition === "" ? { condition } : { problem: "Choose one of the listed conditions." };
 }
 
 /** undefined when the field is missing or too long. */
@@ -138,7 +144,7 @@ export function isChange(form: Record<string, unknown>): form is Record<string, 
   return typeof form.seen === "string" && isNewId(form.change);
 }
 
-export async function listItems(db: D1Database, owner: Person) {
+export async function listItems(db: D1Database, owner: Space) {
   const { results } = await db
     .prepare(`SELECT ${itemColumns} FROM items WHERE owner_id = ? ORDER BY name COLLATE NOCASE, id`)
     .bind(owner.id)
@@ -157,7 +163,7 @@ export function withoutPhoto(items: Item[]) {
 }
 
 /** Adding the same identifier again changes nothing, so a form that is sent twice adds one item. */
-export async function addItem(env: Env, owner: Person, id: string, entry: ItemEntry) {
+export async function addItem(env: Env, owner: Space, id: string, entry: ItemEntry) {
   await savePhoto(env, entry.photo, async (photoKey) => {
     const { meta } = await env.DB.prepare(
       `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, holder_id, location, photo_key)
@@ -171,18 +177,18 @@ export async function addItem(env: Env, owner: Person, id: string, entry: ItemEn
 }
 
 /** The values of name, count, weight_grams, distinction, condition, holder_id and location. */
-function editableColumns(owner: Person, entry: ItemEntry) {
+function editableColumns(owner: Space, entry: ItemEntry) {
   const { name, count, weightGrams, distinction, condition, heldByOwner, location } = entry;
   return [name, count, weightGrams, distinction, condition, heldByOwner ? owner.id : null, location];
 }
 
 /** null when the item does not exist or belongs to someone else. */
-export async function findItem(db: D1Database, owner: Person, id: string) {
+export async function findItem(db: D1Database, owner: Space, id: string) {
   return db.prepare(`SELECT ${itemColumns} FROM items WHERE id = ? AND owner_id = ?`).bind(id, owner.id).first<Item>();
 }
 
 /** null when there is no such item, it belongs to someone else or it has no photo. */
-export async function openPhoto(env: Env, owner: Person, id: string) {
+export async function openPhoto(env: Env, owner: Space, id: string) {
   let missing: string | undefined;
   for (;;) {
     const item = await findItem(env.DB, owner, id);
@@ -199,7 +205,7 @@ export async function openPhoto(env: Env, owner: Person, id: string) {
  * Keeps the current photo unless the entry has another one, which then replaces it. Returns false and changes nothing
  * if the item has changed since the form was opened, because the form would undo that change.
  */
-export async function editItem(env: Env, owner: Person, id: string, entry: ItemEntry, { seen, change }: Change) {
+export async function editItem(env: Env, owner: Space, id: string, entry: ItemEntry, { seen, change }: Change) {
   let isSaved = false;
   await savePhoto(env, entry.photo, async (photoKey) => {
     // One transaction, so that saving twice at once leaves no replaced photo behind.
@@ -218,12 +224,44 @@ export async function editItem(env: Env, owner: Person, id: string, entry: ItemE
   return isSaved;
 }
 
+/** Changes the condition of all the item's pieces. Returns false and changes nothing in the same case as `editItem`. */
+export async function changeCondition(
+  db: D1Database,
+  owner: Space,
+  id: string,
+  condition: Condition | null,
+  { seen, change }: Change,
+) {
+  const { meta } = await db
+    .prepare("UPDATE items SET condition = ?, last_change = ? WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)")
+    .bind(condition, change, id, owner.id, seen, change)
+    .run();
+  return meta.changes > 0;
+}
+
+/**
+ * Records that the item belongs to another association than was recorded, and takes it out of the kits of the wrong one.
+ * Returns false and changes nothing in the same case as `editItem`.
+ */
+export async function correctOwner(db: D1Database, owner: Space, id: string, right: Space, { seen, change }: Change) {
+  const wrongKits = `owner_id <> (SELECT owner_id FROM items WHERE id = ?1)
+    AND id IN (SELECT kit_id FROM kit_items WHERE item_id = ?1)`;
+  const [update] = await db.batch([
+    db
+      .prepare("UPDATE items SET owner_id = ?, last_change = ? WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)")
+      .bind(right.id, change, id, owner.id, seen, change),
+    db.prepare(`UPDATE kits SET last_change = ?2 WHERE ${wrongKits}`).bind(id, change),
+    db.prepare(`DELETE FROM kit_items WHERE item_id = ?1 AND kit_id IN (SELECT id FROM kits WHERE ${wrongKits})`).bind(id),
+  ]);
+  return update.meta.changes > 0;
+}
+
 /**
  * Makes some of the item's pieces an item of their own, in the same kits and with a copy of the photo. It keeps the last
  * checked date, because splitting is not a sighting. Changes nothing if no piece would be left or the new identifier is
  * taken, so a form that is sent twice splits once.
  */
-export async function splitItem(env: Env, owner: Person, id: string, entry: SplitEntry) {
+export async function splitItem(env: Env, owner: Space, id: string, entry: SplitEntry) {
   const photo = await openPhoto(env, owner, id);
   await savePhoto(env, photo && (await photo.arrayBuffer()), async (photoKey) => {
     // changes() makes the insert depend on whether the update took the pieces away.
@@ -250,8 +288,8 @@ export async function splitItem(env: Env, owner: Person, id: string, entry: Spli
   });
 }
 
-/** Records that the owner has just seen the item and that its details are right. */
-export async function confirmSighting(db: D1Database, owner: Person, id: string) {
+/** Records that someone has just seen the item and that its details are right. */
+export async function confirmSighting(db: D1Database, owner: Space, id: string) {
   await db.prepare("UPDATE items SET last_checked_at = unixepoch() WHERE id = ? AND owner_id = ?").bind(id, owner.id).run();
 }
 

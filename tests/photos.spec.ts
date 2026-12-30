@@ -1,10 +1,10 @@
-import type { Locator } from "@playwright/test";
 import {
   addItem,
   addItemDirectly,
   bluePhoto,
   choosePhoto,
   expect,
+  expectColour,
   fact,
   itemEntry,
   openAddForm,
@@ -20,20 +20,6 @@ const damagedPhoto = {
   ...redPhoto,
   buffer: Buffer.concat([redPhoto.buffer.subarray(0, 20), Buffer.alloc(500), redPhoto.buffer.subarray(-2)]),
 };
-
-/** Checks which of the generated pictures the browser actually shows. */
-async function expectColour(photo: Locator, colour: "red" | "blue") {
-  await expect
-    .poll(() =>
-      photo.evaluate((image: HTMLImageElement) => {
-        const context = new OffscreenCanvas(1, 1).getContext("2d")!;
-        context.drawImage(image, 0, 0, 1, 1);
-        const [red, , blue] = context.getImageData(0, 0, 1, 1).data;
-        return red > 200 && blue < 50 ? "red" : blue > 200 && red < 50 ? "blue" : "neither";
-      }),
-    )
-    .toBe(colour);
-}
 
 test("Ada tells similar lamps apart by photo, then updates one and reopens it", async ({ page }) => {
   await signIn(page, "Ada");

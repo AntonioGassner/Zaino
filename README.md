@@ -22,7 +22,18 @@ Zaino is a Cloudflare Worker with a D1 database and an R2 bucket for photos. Eve
 4. Start the disposable identity provider with `npm run provider` and leave it running.
 5. In a second terminal, start the app with `npm run dev` and open <http://localhost:8787>.
 
-**Sign in with Google** then leads to the disposable provider, where you choose the fictional Ada or Bo. The database and photos are kept in `.wrangler/state`, so inventories survive a restart. Delete that directory and repeat step 3 to start over.
+**Sign in with Google** then leads to the disposable provider, where you choose the fictional Ada, Bo, Cy or Dia. The database and photos are kept in `.wrangler/state`, so inventories survive a restart. Delete that directory and repeat step 3 to start over.
+
+### Add an association or a stash
+
+Only someone at this computer can start an association or a stash, because it needs a first administrator. The app can keep running.
+
+1. Everyone who should administer it signs in once and opens **Associations and stashes**, which shows their personal code.
+2. Run `npm run space:add -- association "Example Club" <code>`, or `stash` instead of `association`. Several codes make several administrators. Running it twice makes two.
+
+The administrators then open it in the app and use **Access** to add contributors or other administrators by their personal codes, and to revoke access. The code only names a person and opens nothing. The last administrator cannot be removed, until it is decided who may appoint a successor.
+
+What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. Only administrators change anything else.
 
 ### Settings
 

@@ -17,12 +17,18 @@ export function temporaryState() {
 
 /** Creates the empty local database with `npm run db:init`. */
 export function initialize(state: string) {
+  const { status, output } = runScript("db:init", state);
+  if (status !== 0) throw new Error(`Initialization failed:\n${output}`);
+}
+
+/** Runs one of the npm scripts that work on the local database. */
+export function runScript(name: "db:init" | "space:add", state: string, ...options: string[]) {
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
-    ["--run", "db:init", "--", "--persist-to", state],
+    ["--run", name, "--", "--persist-to", state, ...options],
     { encoding: "utf8" },
   );
-  if (status !== 0) throw new Error(`Initialization failed:\n${stdout}${stderr}`);
+  return { status, output: stdout + stderr };
 }
 
 /**

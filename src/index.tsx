@@ -9,20 +9,25 @@ import { describeFailure } from "./failures";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
 import {
   addItem,
+  changeCondition,
   confirmSighting,
+  correctOwner,
   editItem,
   findItem,
   isChange,
   isNewId,
   listItems,
   openPhoto,
+  readCondition,
   readItemEntry,
   readSplitEntry,
   splitItem,
   withoutPhoto,
 } from "./inventory";
 import { addKit, editKit, findKit, listKits, readKitEntry } from "./kits";
+import { addNote, editNote, findNote, listNotes, readNoteEntry } from "./notes";
 import {
+  AccessPage,
   InventoryPage,
   ItemPage,
   KitPage,
@@ -30,15 +35,34 @@ import {
   MessagePage,
   NewItemPage,
   NewKitPage,
+  NotePage,
+  NotesPage,
   SignInRefusedPage,
+  SpacesPage,
+  StashPage,
   WelcomePage,
   WithoutPhotoPage,
 } from "./pages";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
+import {
+  canManage,
+  findOwner,
+  findSpace,
+  grantAccess,
+  hasAccess,
+  listMembers,
+  listSharedSpaces,
+  pathOf,
+  personalSpace,
+  readGrant,
+  revokeAccess,
+  type OwnedTable,
+  type Space,
+} from "./spaces";
 
 const cookie = { prefix: "host", path: "/", secure: true, httpOnly: true, sameSite: "Lax" } satisfies CookieOptions;
 
-type App = { Bindings: Env; Variables: { person: Person } };
+type App = { Bindings: Env; Variables: { person: Person; space: Space } };
 
 const app = new Hono<App>();
 
@@ -68,7 +92,8 @@ app.use(async (c, next) => {
 app.get("/", async (c) => {
   const person = await signedInPerson(c);
   if (!person) return c.html(<WelcomePage />);
-  return c.html(<InventoryPage person={person} items={await listItems(c.env.DB, person)} />);
+  const owner = personalSpace(person);
+  return c.html(<InventoryPage person={person} owner={owner} items={await listItems(c.env.DB, owner)} />);
 });
 
 const requirePerson: MiddlewareHandler<App> = async (c, next) => {
@@ -79,120 +104,247 @@ const requirePerson: MiddlewareHandler<App> = async (c, next) => {
 };
 app.use("/items/*", requirePerson);
 app.use("/kits/*", requirePerson);
+app.use("/notes/*", requirePerson);
+app.use("/spaces/*", requirePerson);
 
-app.get("/items/new", (c) => c.html(<NewItemPage person={c.var.person} />));
+/** Opens the inventory that the path names, which is the person's own unless it names another one. */
+const openInventory: MiddlewareHandler<App> = async (c, next) => {
+  const id = c.req.param("space");
+  const space = id ? await findSpace(c.env.DB, c.var.person, id) : personalSpace(c.var.person);
+  if (!space || space.kind === "stash") return c.notFound();
+  c.set("space", space);
+  await next();
+};
+
+/** Opens the inventory that the record in the path belongs to. */
+function openOwnerOf(table: OwnedTable): MiddlewareHandler<App> {
+  return async (c, next) => {
+    // A photo can take long to arrive, and the person's access may end meanwhile.
+    if (c.req.method === "POST") await c.req.parseBody();
+    const space = await findOwner(c.env.DB, c.var.person, table, c.req.param("id")!);
+    if (!space) return c.notFound();
+    c.set("space", space);
+    await next();
+  };
+}
+
+const requireManager: MiddlewareHandler<App> = async (c, next) => (canManage(c.var.space) ? next() : refuse(c));
+
+app.on("GET", ["/items/new", "/spaces/:space/items/new"], openInventory, requireManager, (c) =>
+  c.html(<NewItemPage person={c.var.person} owner={c.var.space} />),
+);
 
 app.post("/items", async (c) => {
   const { person } = c.var;
   const form = await c.req.parseBody();
-  // Someone else may have signed in since the form was opened, and must not receive its item.
-  if (form.owner !== person.id || !isNewId(form.id)) {
-    return c.html(<MessagePage title="Nothing was saved" text="Open your inventory and add the item again." />, 409);
+  const owner = await findNewOwner(c, form);
+  if (!owner || !isNewId(form.id)) {
+    return c.html(<MessagePage title="Nothing was saved" text="Open the inventory and add the item again." />, 409);
   }
-  const entry = await readItemEntry(form);
-  if ("problem" in entry) return c.html(<NewItemPage person={person} typed={form} problem={entry.problem} />, 400);
-  await addItem(c.env, person, form.id, entry);
+  const entry = await readItemEntry(owner, form);
+  if ("problem" in entry) return c.html(<NewItemPage person={person} owner={owner} typed={form} problem={entry.problem} />, 400);
+  await addItem(c.env, owner, form.id, entry);
   return c.redirect(`/items/${form.id}`, 303);
 });
 
-app.get("/items/without-photo", async (c) => {
-  const { person } = c.var;
-  return c.html(<WithoutPhotoPage person={person} items={withoutPhoto(await listItems(c.env.DB, person))} />);
+app.on("GET", ["/items/without-photo", "/spaces/:space/items/without-photo"], openInventory, async (c) => {
+  const { person, space } = c.var;
+  return c.html(<WithoutPhotoPage person={person} owner={space} items={withoutPhoto(await listItems(c.env.DB, space))} />);
 });
 
-app.get("/items/:id", async (c) => {
-  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
-  return item ? c.html(<ItemPage person={c.var.person} item={item} />) : c.notFound();
-});
+app.get("/items/:id", openOwnerOf("items"), (c) => showItem(c));
 
-app.get("/items/:id/photo", async (c) => {
+app.get("/items/:id/photo", openOwnerOf("items"), async (c) => {
   // A tab with only the image could not stop showing it when someone else signs in. The item's page does.
   if (c.req.header("Sec-Fetch-Dest") === "document") return c.redirect(`/items/${c.req.param("id")}`, 303);
-  const photo = await openPhoto(c.env, c.var.person, c.req.param("id"));
+  const photo = await openPhoto(c.env, c.var.space, c.req.param("id"));
   if (!photo) return c.notFound();
   return c.body(photo.body, 200, { "Content-Type": "image/jpeg" });
 });
 
-app.post("/items/:id", async (c) => {
-  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
-  if (!item) return c.notFound();
+app.post("/items/:id", openOwnerOf("items"), requireManager, async (c) => {
+  const id = c.req.param("id");
   const form = await c.req.parseBody();
-  const entry = await readItemEntry(form);
-  if ("problem" in entry) {
-    return c.html(<ItemPage person={c.var.person} item={item} typed={form} problem={entry.problem} />, 400);
-  }
-  if (isChange(form) && (await editItem(c.env, c.var.person, item.id, entry, form))) {
-    return c.redirect(`/items/${item.id}`, 303);
-  }
-  const current = (await findItem(c.env.DB, c.var.person, item.id))!; // Nothing removes items.
+  const entry = await readItemEntry(c.var.space, form);
+  if ("problem" in entry) return showItem(c, 400, entry.problem, form);
+  if (isChange(form) && (await editItem(c.env, c.var.space, id, entry, form))) return c.redirect(`/items/${id}`, 303);
   // What was typed is not filled in again, because the other fields would undo the newer change.
-  const problem =
-    "Nothing was saved, because the item changed after you opened this page. You see it as it is now. " +
-    "Make your change again, and choose a new photo again if you had one.";
-  return c.html(<ItemPage person={c.var.person} item={current} problem={problem} />, 409);
+  return showItem(c, 409, `${itemChanged}, and choose a new photo again if you had one.`);
 });
 
-app.post("/items/:id/split", async (c) => {
-  const { person } = c.var;
-  const item = await findItem(c.env.DB, person, c.req.param("id"));
+app.post("/items/:id/condition", openOwnerOf("items"), async (c) => {
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const entry = readCondition(form);
+  if ("problem" in entry) return showItem(c, 400, entry.problem);
+  if (isChange(form) && (await changeCondition(c.env.DB, c.var.space, id, entry.condition, form))) {
+    return c.redirect(`/items/${id}`, 303);
+  }
+  return showItem(c, 409, `${itemChanged}.`);
+});
+
+app.post("/items/:id/owner", openOwnerOf("items"), async (c) => {
+  if (c.var.space.role !== "administrator") return refuse(c);
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const right = (await administeredAssociations(c)).find((association) => association.id === form.owner);
+  // The same answer whether or not there is such an owner.
+  if (!right) return showItem(c, 400, "Choose an association that you administer.");
+  if (isChange(form) && (await correctOwner(c.env.DB, c.var.space, id, right, form))) return c.redirect(`/items/${id}`, 303);
+  return showItem(c, 409, `${itemChanged}.`);
+});
+
+app.post("/items/:id/split", openOwnerOf("items"), requireManager, async (c) => {
+  const { space } = c.var;
+  const item = await findItem(c.env.DB, space, c.req.param("id"));
   if (!item) return c.notFound();
   const entry = readSplitEntry(await c.req.parseBody());
   if ("problem" in entry) return c.html(<MessagePage title="Nothing was split" text={entry.problem} />, 400);
-  await splitItem(c.env, person, item.id, entry);
-  if (await findItem(c.env.DB, person, entry.newId)) return c.redirect(`/items/${entry.newId}`, 303);
+  await splitItem(c.env, space, item.id, entry);
+  if (await findItem(c.env.DB, space, entry.newId)) return c.redirect(`/items/${entry.newId}`, 303);
   return c.html(<MessagePage title="Nothing was split" text="At least one piece has to stay. Open the item again." />, 409);
 });
 
-app.post("/items/:id/sighting", async (c) => {
-  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
-  if (!item) return c.notFound();
-  await confirmSighting(c.env.DB, c.var.person, item.id);
-  return c.redirect(`/items/${item.id}`, 303);
+app.post("/items/:id/sighting", openOwnerOf("items"), async (c) => {
+  await confirmSighting(c.env.DB, c.var.space, c.req.param("id"));
+  return c.redirect(`/items/${c.req.param("id")}`, 303);
 });
 
-app.get("/kits", async (c) => {
-  return c.html(<KitsPage person={c.var.person} kits={await listKits(c.env.DB, c.var.person)} />);
+app.on("GET", ["/kits", "/spaces/:space/kits"], openInventory, async (c) => {
+  const { person, space } = c.var;
+  return c.html(<KitsPage person={person} owner={space} kits={await listKits(c.env.DB, space)} />);
 });
 
-app.get("/kits/new", async (c) => {
-  return c.html(<NewKitPage person={c.var.person} items={await listItems(c.env.DB, c.var.person)} />);
+app.on("GET", ["/kits/new", "/spaces/:space/kits/new"], openInventory, requireManager, async (c) => {
+  const { person, space } = c.var;
+  return c.html(<NewKitPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
 });
 
 app.post("/kits", async (c) => {
   const { person } = c.var;
   const form = await c.req.parseBody();
-  // Someone else may have signed in since the form was opened, and must not receive its kit.
-  if (form.owner !== person.id || !isNewId(form.id)) {
-    return c.html(<MessagePage title="Nothing was saved" text="Open your kits and make the kit again." />, 409);
+  const owner = await findNewOwner(c, form);
+  if (!owner || !isNewId(form.id)) {
+    return c.html(<MessagePage title="Nothing was saved" text="Open the kits and make the kit again." />, 409);
   }
-  const items = await listItems(c.env.DB, person);
+  const items = await listItems(c.env.DB, owner);
   const entry = readKitEntry(form, items);
-  if ("problem" in entry) return c.html(<NewKitPage person={person} items={items} typed={form} problem={entry.problem} />, 400);
-  await addKit(c.env.DB, person, form.id, entry);
+  if ("problem" in entry) {
+    return c.html(<NewKitPage person={person} owner={owner} items={items} typed={form} problem={entry.problem} />, 400);
+  }
+  await addKit(c.env.DB, owner, form.id, entry);
   return c.redirect(`/kits/${form.id}`, 303);
 });
 
-app.get("/kits/:id", async (c) => {
-  const kit = await findKit(c.env.DB, c.var.person, c.req.param("id"));
+app.get("/kits/:id", openOwnerOf("kits"), async (c) => {
+  const { person, space } = c.var;
+  const kit = await findKit(c.env.DB, space, c.req.param("id"));
   if (!kit) return c.notFound();
-  return c.html(<KitPage person={c.var.person} kit={kit} items={await listItems(c.env.DB, c.var.person)} />);
+  return c.html(<KitPage person={person} owner={space} kit={kit} items={await listItems(c.env.DB, space)} />);
 });
 
-app.post("/kits/:id", async (c) => {
-  const { person } = c.var;
-  const kit = await findKit(c.env.DB, person, c.req.param("id"));
+app.post("/kits/:id", openOwnerOf("kits"), requireManager, async (c) => {
+  const { person, space } = c.var;
+  const kit = await findKit(c.env.DB, space, c.req.param("id"));
   if (!kit) return c.notFound();
   const form = await c.req.parseBody();
-  const items = await listItems(c.env.DB, person);
+  const items = await listItems(c.env.DB, space);
   const entry = readKitEntry(form, items);
   if ("problem" in entry) {
-    return c.html(<KitPage person={person} kit={kit} items={items} typed={form} problem={entry.problem} />, 400);
+    return c.html(<KitPage person={person} owner={space} kit={kit} items={items} typed={form} problem={entry.problem} />, 400);
   }
-  if (isChange(form) && (await editKit(c.env.DB, person, kit.id, entry, form))) return c.redirect(`/kits/${kit.id}`, 303);
-  const current = (await findKit(c.env.DB, person, kit.id))!; // Nothing removes kits.
+  if (isChange(form) && (await editKit(c.env.DB, space, kit.id, entry, form))) return c.redirect(`/kits/${kit.id}`, 303);
+  const current = (await findKit(c.env.DB, space, kit.id))!; // Nothing removes kits.
   const problem =
     "Nothing was saved, because the kit changed after you opened this page. You see it as it is now. Make your change again.";
-  return c.html(<KitPage person={person} kit={current} items={await listItems(c.env.DB, person)} problem={problem} />, 409);
+  return c.html(<KitPage person={person} owner={space} kit={current} items={await listItems(c.env.DB, space)} problem={problem} />, 409);
+});
+
+app.on("GET", ["/notes", "/spaces/:space/notes"], openInventory, async (c) => {
+  const { person, space } = c.var;
+  return c.html(<NotesPage person={person} owner={space} notes={await listNotes(c.env.DB, space)} />);
+});
+
+app.post("/notes", async (c) => {
+  const form = await c.req.parseBody();
+  const owner = await findNewOwner(c, form);
+  if (!owner || !isNewId(form.id)) {
+    return c.html(<MessagePage title="Nothing was saved" text="Open the notes and add the note again." />, 409);
+  }
+  const entry = readNoteEntry(form);
+  if ("problem" in entry) {
+    const notes = await listNotes(c.env.DB, owner);
+    return c.html(<NotesPage person={c.var.person} owner={owner} notes={notes} typed={form} problem={entry.problem} />, 400);
+  }
+  await addNote(c.env.DB, owner, form.id, entry);
+  return c.redirect(`${pathOf(owner)}/notes`, 303);
+});
+
+app.get("/notes/:id", openOwnerOf("lender_notes"), requireManager, async (c) => {
+  const { person, space } = c.var;
+  const note = (await findNote(c.env.DB, space, c.req.param("id")))!; // Nothing removes notes.
+  return c.html(<NotePage person={person} owner={space} note={note} />);
+});
+
+app.post("/notes/:id", openOwnerOf("lender_notes"), requireManager, async (c) => {
+  const { person, space } = c.var;
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const entry = readNoteEntry(form);
+  const isEntry = !("problem" in entry);
+  if (isEntry && isChange(form) && (await editNote(c.env.DB, space, id, entry, form))) {
+    return c.redirect(`${pathOf(space)}/notes`, 303);
+  }
+  const note = (await findNote(c.env.DB, space, id))!; // Nothing removes notes.
+  const problem = isEntry
+    ? "Nothing was saved, because the note changed after you opened this page. You see it as it is now. Make your change again."
+    : entry.problem;
+  return c.html(
+    <NotePage person={person} owner={space} note={note} typed={isEntry ? undefined : form} problem={problem} />,
+    isEntry ? 409 : 400,
+  );
+});
+
+app.get("/spaces", async (c) => {
+  return c.html(<SpacesPage person={c.var.person} spaces={await listSharedSpaces(c.env.DB, c.var.person)} />);
+});
+
+app.get("/spaces/:space", async (c) => {
+  const { person } = c.var;
+  const space = await findSpace(c.env.DB, person, c.req.param("space"));
+  if (!space) return c.notFound();
+  if (space.kind === "stash") return c.html(<StashPage person={person} stash={space} />);
+  return c.html(<InventoryPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
+});
+
+/** Opens a space whose access the person administers. */
+const openAdministered: MiddlewareHandler<App> = async (c, next) => {
+  const space = await findSpace(c.env.DB, c.var.person, c.req.param("space")!);
+  if (!space) return c.notFound();
+  if (space.role !== "administrator") return refuse(c);
+  c.set("space", space);
+  await next();
+};
+app.use("/spaces/:space/access/*", openAdministered);
+
+app.get("/spaces/:space/access", (c) => showAccess(c));
+
+app.post("/spaces/:space/access", async (c) => {
+  const { space } = c.var;
+  const form = await c.req.parseBody();
+  const grant = readGrant(form);
+  if ("problem" in grant) return showAccess(c, 400, grant.problem, form);
+  if (await grantAccess(c.env.DB, space, grant)) return c.redirect(`${pathOf(space)}/access`, 303);
+  if (await hasAccess(c.env.DB, space, grant.id)) return showAccess(c, 409, needsAdministrator(space));
+  return showAccess(c, 400, "Nobody here has this code. Ask the person to copy it from their own page.", form);
+});
+
+app.post("/spaces/:space/access/revoke", async (c) => {
+  const { person, space } = c.var;
+  const id = String((await c.req.parseBody()).person);
+  await revokeAccess(c.env.DB, space, id);
+  if (await hasAccess(c.env.DB, space, id)) return showAccess(c, 409, needsAdministrator(space));
+  return c.redirect(id === person.id ? "/spaces" : `${pathOf(space)}/access`, 303);
 });
 
 app.get("/auth/sign-in", async (c) => {
@@ -224,6 +376,49 @@ app.onError((error, c) => {
 });
 
 app.notFound((c) => c.html(<MessagePage title="Not found" text="There is nothing here that you can see." />, 404));
+
+const itemChanged =
+  "Nothing was saved, because the item changed after you opened this page. You see it as it is now. Make your change again";
+
+/** Between these the person can correct who owns an item. Private inventories stay out of it, also their own. */
+async function administeredAssociations(c: Context<App>) {
+  const spaces = await listSharedSpaces(c.env.DB, c.var.person);
+  return spaces.filter(({ kind, role }) => kind === "association" && role === "administrator");
+}
+
+/** Shows the item in the path as it is now. */
+async function showItem(c: Context<App>, status: 200 | 400 | 409 = 200, problem?: string, typed?: Record<string, unknown>) {
+  const { person, space } = c.var;
+  const item = await findItem(c.env.DB, space, c.req.param("id")!);
+  if (!item) return c.notFound();
+  const others = space.role === "administrator" ? (await administeredAssociations(c)).filter(({ id }) => id !== space.id) : [];
+  return c.html(
+    <ItemPage person={person} owner={space} otherOwners={others} item={item} typed={typed} problem={problem} />,
+    status,
+  );
+}
+
+const needsAdministrator = ({ name }: Space) => `${name} needs an administrator. Make someone else one first.`;
+
+async function showAccess(c: Context<App>, status: 200 | 400 | 409 = 200, problem?: string, typed?: Record<string, unknown>) {
+  const { person, space } = c.var;
+  const members = await listMembers(c.env.DB, space);
+  return c.html(<AccessPage person={person} space={space} members={members} typed={typed} problem={problem} />, status);
+}
+
+/** For people who can see a record but may not do this with it. Everyone else is told that it does not exist. */
+function refuse(c: Context<App>) {
+  return c.html(<MessagePage title="Not allowed" text="Only an administrator can do this. Nothing was changed." />, 403);
+}
+
+/**
+ * The inventory for which a form that adds a record was opened. Someone else may have signed in since then, or the
+ * person may no longer manage it, and then it is null.
+ */
+async function findNewOwner(c: Context<App>, form: Record<string, unknown>) {
+  const owner = typeof form.owner === "string" ? await findSpace(c.env.DB, c.var.person, form.owner) : null;
+  return owner && owner.kind !== "stash" && canManage(owner) ? owner : null;
+}
 
 async function endSession(c: Context<App>) {
   const token = deleteCookie(c, "session", cookie);

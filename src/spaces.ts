@@ -1,0 +1,112 @@
+import type { Person } from "./sessions";
+
+/** Someone's private inventory, an association with its inventory, or a stash, as one person may use it. */
+export interface Space {
+  id: string;
+  kind: "personal" | "association" | "stash";
+  name: string;
+  /** What the person may do there. An owner has a personal space, and the other two roles exist only elsewhere. */
+  role: "owner" | "administrator" | "contributor";
+}
+
+const accessibleSpaces = `SELECT spaces.id, kind, coalesce(spaces.name, people.name) AS name, role
+  FROM access JOIN spaces ON spaces.id = space_id JOIN people ON people.id = person_id
+  WHERE person_id = ?`;
+
+export function personalSpace({ id, name }: Person): Space {
+  return { id, kind: "personal", name, role: "owner" };
+}
+
+/** The associations and stashes that the person can access. */
+export async function listSharedSpaces(db: D1Database, person: Person) {
+  const { results } = await db
+    .prepare(`${accessibleSpaces} AND kind <> 'personal' ORDER BY spaces.name COLLATE NOCASE, spaces.id`)
+    .bind(person.id)
+    .all<Space>();
+  return results;
+}
+
+/** null when the space does not exist or the person has no access to it. */
+export async function findSpace(db: D1Database, person: Person, id: string) {
+  return db.prepare(`${accessibleSpaces} AND spaces.id = ?`).bind(person.id, id).first<Space>();
+}
+
+/** The tables whose records belong to a space. */
+export type OwnedTable = "items" | "kits" | "lender_notes";
+
+/** The space that owns the record. null when the record does not exist or the person has no access to its owner. */
+export async function findOwner(db: D1Database, person: Person, table: OwnedTable, id: string) {
+  return db
+    .prepare(`${accessibleSpaces} AND spaces.id = (SELECT owner_id FROM ${table} WHERE id = ?)`)
+    .bind(person.id, id)
+    .first<Space>();
+}
+
+/** What the paths of the space's own pages start with. */
+export function pathOf({ id, kind }: Space) {
+  return kind === "personal" ? "" : `/spaces/${id}`;
+}
+
+/** Whether the person may change everything in the space. Contributors can only help with checks and conditions. */
+export function canManage({ role }: Space) {
+  return role !== "contributor";
+}
+
+export type SharedRole = Exclude<Space["role"], "owner">;
+
+export interface Member {
+  /** The identifier of the person, who gives it to administrators as their personal code. */
+  id: string;
+  name: string;
+  role: SharedRole;
+}
+
+export async function listMembers(db: D1Database, space: Space) {
+  const { results } = await db
+    .prepare(
+      `SELECT people.id, name, role FROM access JOIN people ON people.id = person_id
+       WHERE space_id = ? ORDER BY name COLLATE NOCASE, people.id`,
+    )
+    .bind(space.id)
+    .all<Member>();
+  return results;
+}
+
+/** What an administrator entered to give someone access, or what they need to correct. */
+export function readGrant(form: Record<string, unknown>): Omit<Member, "name"> | { problem: string } {
+  const id = typeof form.person === "string" ? form.person.trim() : "";
+  if (form.role !== "administrator" && form.role !== "contributor") return { problem: "Choose one of the listed roles." };
+  return { id, role: form.role };
+}
+
+/** Provisional: who may appoint a new administrator once the last one is gone is still open. */
+const anotherAdministrator = `EXISTS (SELECT 1 FROM access AS other
+  WHERE other.space_id = access.space_id AND other.person_id <> access.person_id AND other.role = 'administrator')`;
+
+/**
+ * Gives the person this role, also when they had another one. Returns false and changes nothing if nobody has the code
+ * or the space would lose its last administrator.
+ */
+export async function grantAccess(db: D1Database, space: Space, { id, role }: Omit<Member, "name">) {
+  const { meta } = await db
+    .prepare(
+      `INSERT INTO access (person_id, space_id, role) SELECT id, ?, ? FROM people WHERE id = ?
+       ON CONFLICT (person_id, space_id) DO UPDATE SET role = excluded.role
+       WHERE excluded.role = 'administrator' OR ${anotherAdministrator}`,
+    )
+    .bind(space.id, role, id)
+    .run();
+  return meta.changes > 0;
+}
+
+/** Ends the person's access, unless the space would lose its last administrator. */
+export async function revokeAccess(db: D1Database, space: Space, personId: string) {
+  await db
+    .prepare(`DELETE FROM access WHERE space_id = ? AND person_id = ? AND (role <> 'administrator' OR ${anotherAdministrator})`)
+    .bind(space.id, personId)
+    .run();
+}
+
+export async function hasAccess(db: D1Database, space: Space, personId: string) {
+  return (await db.prepare("SELECT 1 FROM access WHERE space_id = ? AND person_id = ?").bind(space.id, personId).first()) !== null;
+}

@@ -11,7 +11,9 @@ import {
   type Item,
 } from "./inventory";
 import { chosenItems, type Kit } from "./kits";
+import type { LenderNote } from "./notes";
 import type { Person } from "./sessions";
+import { canManage, pathOf, type Member, type SharedRole, type Space } from "./spaces";
 
 /** `personId` is whose page this is, or empty when nobody is signed in. Leave it out if the page doesn't tell. */
 function Page({ title, personId, children }: { title: string; personId?: string; children: Child }) {
@@ -73,31 +75,136 @@ function SignInLink() {
   );
 }
 
-export function InventoryPage({ person, items }: { person: Person; items: Item[] }) {
+export function InventoryPage({ person, owner, items }: { person: Person; owner: Space; items: Item[] }) {
+  const isOwn = owner.kind === "personal";
   const missingPhotos = withoutPhoto(items).length;
   return (
-    <Page title="Inventory" personId={person.id}>
-      <h1>{person.name}'s inventory</h1>
+    <Page title={isOwn ? "Inventory" : owner.name} personId={person.id}>
+      {!isOwn && <SpacesLink />}
+      <h1>{isOwn ? `${owner.name}'s inventory` : owner.name}</h1>
       {items.length === 0 ? <p>No items yet</p> : <p>{totalWeight(items)}</p>}
       <nav>
-        <a href="/kits">Kits</a>
-        {missingPhotos > 0 && <a href="/items/without-photo">Without a photo ({missingPhotos})</a>}
+        <a href={`${pathOf(owner)}/kits`}>Kits</a>
+        <a href={`${pathOf(owner)}/notes`}>Lender notes</a>
+        {isOwn && <a href="/spaces">Associations and stashes</a>}
+        {owner.role === "administrator" && <a href={`${pathOf(owner)}/access`}>Access</a>}
+        {missingPhotos > 0 && <a href={`${pathOf(owner)}/items/without-photo`}>Without a photo ({missingPhotos})</a>}
       </nav>
       <ItemList items={items} />
-      <a class="button" href="/items/new">
-        Add an item
-      </a>
-      <form method="post" action="/auth/sign-out">
-        <button class="quiet">Sign out</button>
+      {canManage(owner) && (
+        <a class="button" href={`${pathOf(owner)}/items/new`}>
+          Add an item
+        </a>
+      )}
+      {isOwn && (
+        <form method="post" action="/auth/sign-out">
+          <button class="quiet">Sign out</button>
+        </form>
+      )}
+    </Page>
+  );
+}
+
+export function SpacesPage({ person, spaces }: { person: Person; spaces: Space[] }) {
+  return (
+    <Page title="Associations and stashes" personId={person.id}>
+      <InventoryLink />
+      <h1>Associations and stashes</h1>
+      {spaces.length === 0 && <p>Nobody has given you access to one yet</p>}
+      <ul class="items">
+        {spaces.map((space) => (
+          <li>
+            <a href={pathOf(space)}>
+              <span class="name">
+                {space.name}
+                <small>
+                  {space.kind === "stash" ? "Stash" : "Association"} · {roleNames[space.role as SharedRole /* never one's own */]}
+                </small>
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <h2>Your personal code</h2>
+      <p>An administrator needs this code to give you access. It does not open your inventory.</p>
+      <p>
+        <code>{person.id}</code>
+      </p>
+    </Page>
+  );
+}
+
+export function StashPage({ person, stash }: { person: Person; stash: Space }) {
+  return (
+    <Page title={stash.name} personId={person.id}>
+      <SpacesLink />
+      <h1>{stash.name}</h1>
+      {stash.role === "administrator" && (
+        <nav>
+          <a href={`${pathOf(stash)}/access`}>Access</a>
+        </nav>
+      )}
+      <p>Zaino cannot record yet what is kept in a stash.</p>
+    </Page>
+  );
+}
+
+export function AccessPage(props: {
+  person: Person;
+  space: Space;
+  members: Member[];
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, space, members, typed, problem } = props;
+  return (
+    <Page title={`Access to ${space.name}`} personId={person.id}>
+      <InventoryLink owner={space} />
+      <h1>Access to {space.name}</h1>
+      {problem && <p role="alert">{problem}</p>}
+      <ul class="items">
+        {members.map((member) => (
+          <li>
+            {member.name}
+            <small>{roleNames[member.role]}</small>
+            <small>
+              Personal code <code>{member.id}</code>
+            </small>
+            <form method="post" action={`${pathOf(space)}/access/revoke`}>
+              <input type="hidden" name="person" value={member.id} />
+              <button class="quiet">Revoke access of {member.name}</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+      <h2>Give access</h2>
+      <form method="post" action={`${pathOf(space)}/access`} autocomplete="off">
+        <label>
+          Personal code
+          <input name="person" value={text(typed?.person)} required placeholder="From their Associations and stashes page" />
+        </label>
+        <label>
+          Role
+          <select name="role">
+            {(["contributor", "administrator"] as const).map((role) => (
+              <option value={role} selected={typed?.role === role}>
+                {roleNames[role]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button>Give access</button>
       </form>
     </Page>
   );
 }
 
-export function WithoutPhotoPage({ person, items }: { person: Person; items: Item[] }) {
+const roleNames: Record<SharedRole, string> = { administrator: "Administrator", contributor: "Contributor" };
+
+export function WithoutPhotoPage({ person, owner, items }: { person: Person; owner: Space; items: Item[] }) {
   return (
     <Page title="Items without a photo" personId={person.id}>
-      <InventoryLink />
+      <InventoryLink owner={owner} />
       <h1>Items without a photo</h1>
       {items.length === 0 && <p>Every item has a photo</p>}
       <ItemList items={items} />
@@ -132,21 +239,21 @@ function ItemSummary({ item }: { item: Item }) {
   );
 }
 
-export function NewItemPage(props: { person: Person; typed?: TypedItem; problem?: string }) {
-  const { person, typed, problem } = props;
+export function NewItemPage(props: { person: Person; owner: Space; typed?: TypedItem; problem?: string }) {
+  const { person, owner, typed, problem } = props;
   return (
     <Page title="Add an item" personId={person.id}>
-      <InventoryLink />
+      <InventoryLink owner={owner} />
       <h1>Add an item</h1>
-      <ItemForm action="/items" typed={typed} problem={problem} button="Add item">
-        <NewRecordFields owner={person} />
+      <ItemForm action="/items" owner={owner} typed={typed} problem={problem} button="Add item">
+        <NewRecordFields owner={owner} />
       </ItemForm>
     </Page>
   );
 }
 
 /** Whose record the form makes, and an identifier that lets it be sent twice without making two. */
-function NewRecordFields({ owner }: { owner: Person }) {
+function NewRecordFields({ owner }: { owner: Space }) {
   return (
     <>
       <input type="hidden" name="owner" value={owner.id} />
@@ -165,8 +272,16 @@ function ChangeFields({ seen }: { seen: unknown }) {
   );
 }
 
-export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem; problem?: string }) {
-  const { person, item, problem } = props;
+/** `otherOwners` are those that the person can record as the right owner instead. */
+export function ItemPage(props: {
+  person: Person;
+  owner: Space;
+  otherOwners: Space[];
+  item: Item;
+  typed?: TypedItem;
+  problem?: string;
+}) {
+  const { person, owner, otherOwners, item, problem } = props;
   const typed = props.typed ?? {
     name: item.name,
     count: item.count.toString(),
@@ -179,13 +294,13 @@ export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem;
   };
   return (
     <Page title={item.name} personId={person.id}>
-      <InventoryLink />
+      <InventoryLink owner={owner} />
       <h1>{item.name}</h1>
       {problem && <p role="alert">{problem}</p>}
       {item.photoKey && <img class="photo" src={photoPath(item)} alt={`Photo of ${item.name}`} />}
       <dl>
         <dt>Owner</dt>
-        <dd>{person.name}</dd>
+        <dd>{owner.name}</dd>
         <dt>Last recorded holder</dt>
         <dd>{item.holder ?? "Unknown"}</dd>
         <dt>Location</dt>
@@ -214,7 +329,7 @@ export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem;
       <form method="post" action={`/items/${item.id}/sighting`}>
         <button class="quiet">I have just seen it and its details are right</button>
       </form>
-      {item.count > 1 && (
+      {canManage(owner) && item.count > 1 && (
         <>
           <h2>Split off pieces</h2>
           <form method="post" action={`/items/${item.id}/split`} autocomplete="off">
@@ -228,18 +343,47 @@ export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem;
           </form>
         </>
       )}
-      <h2>Edit item</h2>
-      <ItemForm action={`/items/${item.id}`} typed={typed} button="Save changes">
-        <ChangeFields seen={typed.seen} />
-      </ItemForm>
+      {canManage(owner) ? (
+        <>
+          <h2>Edit item</h2>
+          <ItemForm action={`/items/${item.id}`} owner={owner} typed={typed} button="Save changes">
+            <ChangeFields seen={typed.seen} />
+          </ItemForm>
+        </>
+      ) : (
+        <form method="post" action={`/items/${item.id}/condition`} autocomplete="off">
+          <ChangeFields seen={item.lastChange} />
+          <ConditionField label={item.count > 1 ? `Condition of all ${item.count} pieces` : "Condition"} chosen={item.condition} />
+          <button>Save condition</button>
+        </form>
+      )}
+      {otherOwners.length > 0 && (
+        <>
+          <h2>Wrong owner</h2>
+          <p>The item leaves the inventory and the kits of {owner.name}. Everything else about it stays.</p>
+          <form method="post" action={`/items/${item.id}/owner`} autocomplete="off">
+            <ChangeFields seen={item.lastChange} />
+            <label>
+              Right owner
+              <select name="owner">
+                {otherOwners.map(({ id, name }) => (
+                  <option value={id}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <button>Correct the owner</button>
+          </form>
+        </>
+      )}
     </Page>
   );
 }
 
-export function KitsPage({ person, kits }: { person: Person; kits: Pick<Kit, "id" | "name">[] }) {
+export function KitsPage(props: { person: Person; owner: Space; kits: Pick<Kit, "id" | "name">[] }) {
+  const { person, owner, kits } = props;
   return (
     <Page title="Kits" personId={person.id}>
-      <InventoryLink />
+      <InventoryLink owner={owner} />
       <h1>Kits</h1>
       {kits.length === 0 && <p>No kits yet</p>}
       <ul class="items">
@@ -249,47 +393,66 @@ export function KitsPage({ person, kits }: { person: Person; kits: Pick<Kit, "id
           </li>
         ))}
       </ul>
-      <a class="button" href="/kits/new">
-        Make a kit
-      </a>
+      {canManage(owner) && (
+        <a class="button" href={`${pathOf(owner)}/kits/new`}>
+          Make a kit
+        </a>
+      )}
     </Page>
   );
 }
 
-export function NewKitPage(props: { person: Person; items: Item[]; typed?: Record<string, unknown>; problem?: string }) {
-  const { person, items, typed = {}, problem } = props;
+export function NewKitPage(props: {
+  person: Person;
+  owner: Space;
+  items: Item[];
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, owner, items, typed = {}, problem } = props;
   return (
     <Page title="Make a kit" personId={person.id}>
-      <KitsLink />
+      <KitsLink owner={owner} />
       <h1>Make a kit</h1>
       <KitForm action="/kits" name={typed.name} chosen={chosenItems(typed)} items={items} problem={problem} button="Make kit">
-        <NewRecordFields owner={person} />
+        <NewRecordFields owner={owner} />
       </KitForm>
     </Page>
   );
 }
 
 /** `items` is the owner's whole inventory, from which the form chooses. */
-export function KitPage(props: { person: Person; kit: Kit; items: Item[]; typed?: Record<string, unknown>; problem?: string }) {
-  const { person, kit, items, typed, problem } = props;
+export function KitPage(props: {
+  person: Person;
+  owner: Space;
+  kit: Kit;
+  items: Item[];
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, owner, kit, items, typed, problem } = props;
   const packed = items.filter(({ id }) => kit.itemIds.includes(id));
   return (
     <Page title={kit.name} personId={person.id}>
-      <KitsLink />
+      <KitsLink owner={owner} />
       <h1>{kit.name}</h1>
       {problem && <p role="alert">{problem}</p>}
       {packed.length === 0 ? <p>Nothing in this kit yet</p> : <p>{totalWeight(packed)}</p>}
       <ItemList items={packed} />
-      <h2>Change kit</h2>
-      <KitForm
-        action={`/kits/${kit.id}`}
-        name={typed ? typed.name : kit.name}
-        chosen={typed ? chosenItems(typed) : kit.itemIds}
-        items={items}
-        button="Save changes"
-      >
-        <ChangeFields seen={typed ? typed.seen : kit.lastChange} />
-      </KitForm>
+      {canManage(owner) && (
+        <>
+          <h2>Change kit</h2>
+          <KitForm
+            action={`/kits/${kit.id}`}
+            name={typed ? typed.name : kit.name}
+            chosen={typed ? chosenItems(typed) : kit.itemIds}
+            items={items}
+            button="Save changes"
+          >
+            <ChangeFields seen={typed ? typed.seen : kit.lastChange} />
+          </KitForm>
+        </>
+      )}
     </Page>
   );
 }
@@ -323,19 +486,116 @@ function KitForm(props: {
   );
 }
 
-function KitsLink() {
+export function NotesPage(props: {
+  person: Person;
+  owner: Space;
+  notes: LenderNote[];
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, owner, notes, typed, problem } = props;
   return (
-    <nav>
-      <a href="/">Inventory</a>
-      <a href="/kits">Kits</a>
-    </nav>
+    <Page title="Lender notes" personId={person.id}>
+      <InventoryLink owner={owner} />
+      <h1>Lender notes</h1>
+      <p>
+        Remember whom to ask for gear. Nobody has promised it.{" "}
+        {owner.kind === "personal" ? "Only you can read these notes." : `Everyone with access to ${owner.name} can read these notes.`}
+      </p>
+      {notes.length === 0 && <p>No notes yet</p>}
+      <ul class="items">
+        {notes.map(({ id, lender, gear }) => {
+          const note = (
+            <span class="name">
+              {lender}
+              <small>{gear}</small>
+            </span>
+          );
+          return <li>{canManage(owner) ? <a href={`/notes/${id}`}>{note}</a> : note}</li>;
+        })}
+      </ul>
+      {canManage(owner) && (
+        <>
+          <h2>Add a note</h2>
+          <NoteForm action="/notes" typed={typed} problem={problem} button="Add note">
+            <NewRecordFields owner={owner} />
+          </NoteForm>
+        </>
+      )}
+    </Page>
   );
 }
 
-function InventoryLink() {
+export function NotePage(props: {
+  person: Person;
+  owner: Space;
+  note: LenderNote;
+  typed?: Record<string, unknown>;
+  problem?: string;
+}) {
+  const { person, owner, note, problem } = props;
+  const typed = props.typed ?? { ...note, seen: note.lastChange };
+  return (
+    <Page title="Change a note" personId={person.id}>
+      <InventoryLink owner={owner}>
+        <a href={`${pathOf(owner)}/notes`}>Lender notes</a>
+      </InventoryLink>
+      <h1>Change a note</h1>
+      <NoteForm action={`/notes/${note.id}`} typed={typed} problem={problem} button="Save changes">
+        <ChangeFields seen={typed.seen} />
+      </NoteForm>
+    </Page>
+  );
+}
+
+function NoteForm(props: {
+  action: string;
+  typed?: Record<string, unknown>;
+  problem?: string;
+  button: string;
+  children?: Child;
+}) {
+  const { action, typed, problem, button, children } = props;
+  return (
+    <form method="post" action={action} autocomplete="off">
+      {children}
+      {problem && <p role="alert">{problem}</p>}
+      <label>
+        Whom to ask
+        <input name="lender" value={text(typed?.lender)} required maxlength={longestText} />
+      </label>
+      <label>
+        What they may lend
+        <input name="gear" value={text(typed?.gear)} required maxlength={longestText} />
+      </label>
+      <button>{button}</button>
+    </form>
+  );
+}
+
+function KitsLink({ owner }: { owner: Space }) {
+  return (
+    <InventoryLink owner={owner}>
+      <a href={`${pathOf(owner)}/kits`}>Kits</a>
+    </InventoryLink>
+  );
+}
+
+function SpacesLink() {
+  return (
+    <InventoryLink>
+      <a href="/spaces">Associations and stashes</a>
+    </InventoryLink>
+  );
+}
+
+/** Leads to the person's own inventory, and to the association or stash that the page is about. */
+function InventoryLink({ owner, children }: { owner?: Space; children?: Child }) {
   return (
     <nav>
       <a href="/">Inventory</a>
+      {owner && owner.kind !== "personal" && <a href={pathOf(owner)}>{owner.name}</a>}
+      {children}
     </nav>
   );
 }
@@ -353,8 +613,15 @@ interface TypedItem {
   seen?: unknown;
 }
 
-function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; button: string; children?: Child }) {
-  const { action, typed, problem, button, children } = props;
+function ItemForm(props: {
+  action: string;
+  owner: Space;
+  typed?: TypedItem;
+  problem?: string;
+  button: string;
+  children?: Child;
+}) {
+  const { action, owner, typed, problem, button, children } = props;
   return (
     // Browsers would otherwise suggest what one person typed to the next person on the same phone.
     <form method="post" action={action} enctype="multipart/form-data" autocomplete="off">
@@ -377,15 +644,17 @@ function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; 
         />
       </label>
       <DifferenceFields typed={typed} />
-      <label>
-        Who has it
-        <select name="holder">
-          <option value="">Unknown</option>
-          <option value="owner" selected={typed?.holder === "owner"}>
-            I have it
-          </option>
-        </select>
-      </label>
+      {owner.kind === "personal" && (
+        <label>
+          Who has it
+          <select name="holder">
+            <option value="">Unknown</option>
+            <option value="owner" selected={typed?.holder === "owner"}>
+              I have it
+            </option>
+          </select>
+        </label>
+      )}
       <label>
         Where it is
         <input name="location" value={text(typed?.location)} maxlength={longestText} placeholder="Leave empty if unknown" />
@@ -430,18 +699,24 @@ function DifferenceFields({ typed }: { typed?: TypedItem }) {
           placeholder="Such as 60 m, dynamic"
         />
       </label>
-      <label>
-        Condition
-        <select name="condition">
-          <option value="">Unknown</option>
-          {conditions.map((condition) => (
-            <option value={condition} selected={typed?.condition === condition}>
-              {conditionNames[condition]}
-            </option>
-          ))}
-        </select>
-      </label>
+      <ConditionField label="Condition" chosen={typed?.condition} />
     </>
+  );
+}
+
+function ConditionField({ label, chosen }: { label: string; chosen: unknown }) {
+  return (
+    <label>
+      {label}
+      <select name="condition">
+        <option value="">Unknown</option>
+        {conditions.map((condition) => (
+          <option value={condition} selected={chosen === condition}>
+            {conditionNames[condition]}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

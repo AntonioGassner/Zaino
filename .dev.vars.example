@@ -1,4 +1,4 @@
-# Signs in the fictional Ada and Bo through the disposable provider that `npm run provider` starts.
+# Signs in fictional people through the disposable provider that `npm run provider` starts.
 FIXTURE_SIGN_IN=on
 OIDC_ISSUER=http://localhost:8788
 OIDC_CLIENT_ID=zaino-local

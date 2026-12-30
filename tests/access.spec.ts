@@ -3,12 +3,15 @@ import { exampleSettings, flaws } from "./support/provider.ts";
 import {
   addItemDirectly,
   addKitDirectly,
+  addSpace,
   bluePhoto,
   expect,
   itemEntry,
   openAddForm,
   openForm,
   openSplitForm,
+  personalCode,
+  recordsOf,
   redPhoto,
   signInDirectly,
   test,
@@ -106,12 +109,7 @@ test("Bo and a signed-out visitor cannot use Ada's kits, split her count or conf
   const split = await openSplitForm(ada, sling);
   const newKit = { ...(await openForm(ada, "/kits/new")), name: "Taken" };
   const change = { ...(await openForm(ada, kit)), name: "Taken", "items[]": lamp.replace("/items/", "") };
-  // The forms carry new identifiers each time they are opened.
-  const pages = async () => {
-    const texts = await Promise.all(["/", "/kits", kit, sling, lamp].map(async (path) => (await ada.get(path)).text()));
-    return texts.map((text) => text.replace(/name="(id|change)" value="[^"]*"/g, ""));
-  };
-  const before = await pages();
+  const before = await recordsOf(ada, ["/", "/kits", kit, sling, lamp]);
   const headers = { origin: app.url, cookie: "__Host-session=guess" };
 
   for (const [visitor, options, status] of [[bo, {}, 404], [request, { headers }, 401]] as const) {
@@ -133,7 +131,7 @@ test("Bo and a signed-out visitor cannot use Ada's kits, split her count or conf
   }
   expect((await request.post("/kits", { headers, form: newKit })).status()).toBe(401);
   expect((await bo.post("/kits", { form: newKit })).status()).toBe(409);
-  expect(await pages()).toEqual(before);
+  expect(await recordsOf(ada, Object.keys(before))).toEqual(before);
 });
 
 test("Bo cannot reach Ada's records by reusing their identifiers for his own", async ({ ada, bo }) => {
@@ -265,6 +263,10 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   await ada.post(lamp, { form: itemEntry({ name: "Ada's mistake", location: "Example shed", condition: "lost" }) });
   await ada.post(`${lamp}/split`, { form: { pieces: "none", distinction: "Ada's mistake" } });
   await ada.post("/kits", { form: { ...(await openForm(ada, "/kits/new")), name: "Ada's mistake", "items[]": "guess" } });
+  const club = await addSpace(app, "association", "Example Club", ada);
+  await ada.post(`${club}/access`, { form: { person: "guess", role: "contributor" } });
+  await ada.post(`${club}/access/revoke`, { form: { person: await personalCode(ada) } });
+  await ada.post("/notes", { form: { ...(await openForm(ada, "/notes")), lender: "Ada's mistake" } });
   const refusedSignIn = await signInDirectly(request, "Ada", "signature");
 
   // The last request's output on both of Wrangler's streams shows that everything before it has arrived.
@@ -278,12 +280,14 @@ test("failed sign-ins and rejected requests put no credentials or private conten
     "guess",
     "Example lamp",
     "Example shed",
+    "Example Club",
+    await personalCode(ada),
     bluePhoto.name,
     "attempt",
     "mistake",
     "Ada",
   ];
-  expect(secrets).toHaveLength(11);
+  expect(secrets).toHaveLength(13);
   for (const secret of secrets) expect(log()).not.toContain(secret);
 });
 

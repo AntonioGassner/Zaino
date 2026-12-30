@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { parseEnv } from "node:util";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
-export type Person = "Ada" | "Bo";
+export const people = ["Ada", "Bo", "Cy", "Dia"] as const;
+export type Person = (typeof people)[number];
 
 /** One thing wrong with an otherwise valid identity. */
 export const flaws = ["signature", "issuer", "audience", "nonce", "expiry"] as const;
@@ -16,7 +17,7 @@ export const exampleSettings = parseEnv(readFileSync(".dev.vars.example", "utf8"
 
 export type Provider = Awaited<ReturnType<typeof startProvider>>;
 
-/** A disposable OpenID Connect provider whose only people are the fictional Ada and Bo. */
+/** A disposable OpenID Connect provider for fictional people only. */
 export async function startProvider(port = 0) {
   const signing = await generateKeyPair("RS256");
   const stranger = await generateKeyPair("RS256");
@@ -52,7 +53,7 @@ export async function startProvider(port = 0) {
       };
       response.end(
         `<!doctype html><meta name="viewport" content="width=device-width"><title>Local identity provider</title>` +
-          `<h1>Who is signing in?</h1>${choice("Ada")}${choice("Bo")}`,
+          `<h1>Who is signing in?</h1>${people.map(choice).join("")}`,
       );
     } else if (url.pathname === "/authorize") {
       const code = randomUUID();
@@ -101,7 +102,7 @@ export async function startProvider(port = 0) {
   const issuer = `http://localhost:${(server.address() as AddressInfo).port}`;
   return {
     issuer,
-    /** From now on Ada and Bo are people the app has never seen. */
+    /** From now on everyone is a person the app has never seen. */
     replacePeople() {
       generation = `-${randomUUID()}`;
     },
@@ -114,5 +115,5 @@ export async function startProvider(port = 0) {
 
 if (import.meta.main) {
   const { issuer } = await startProvider(Number(new URL(exampleSettings.OIDC_ISSUER!).port)); // The example sets it.
-  console.log(`Disposable identity provider for Ada and Bo: ${issuer}`);
+  console.log(`Disposable identity provider for ${people.join(", ")}: ${issuer}`);
 }
