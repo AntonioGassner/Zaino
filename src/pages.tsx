@@ -1,0 +1,168 @@
+import { raw } from "hono/html";
+import type { Child } from "hono/jsx";
+import { heaviestGrams, longestName, type Item } from "./inventory";
+import type { Person } from "./sessions";
+
+function Page({ title, children }: { title: string; children: Child }) {
+  return (
+    <>
+      {raw("<!doctype html>")}
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width" />
+          <title>{title} · Zaino</title>
+          <link rel="stylesheet" href="/style.css" />
+        </head>
+        <body>
+          <main>{children}</main>
+        </body>
+      </html>
+    </>
+  );
+}
+
+export function WelcomePage() {
+  return (
+    <Page title="Sign in">
+      <h1>Zaino</h1>
+      <p>Your gear, in one private inventory.</p>
+      <SignInLink />
+    </Page>
+  );
+}
+
+export function SignInRefusedPage() {
+  return (
+    <Page title="Sign-in did not work">
+      <h1>Sign-in did not work</h1>
+      <p>Nobody was signed in. You can try again.</p>
+      <SignInLink />
+    </Page>
+  );
+}
+
+export function MessagePage({ title, text }: { title: string; text: string }) {
+  return (
+    <Page title={title}>
+      <InventoryLink />
+      <h1>{title}</h1>
+      <p>{text}</p>
+    </Page>
+  );
+}
+
+function SignInLink() {
+  return (
+    <a class="button" href="/auth/sign-in">
+      Sign in with Google
+    </a>
+  );
+}
+
+export function InventoryPage({ person, items }: { person: Person; items: Item[] }) {
+  return (
+    <Page title="Inventory">
+      <h1>{person.name}'s inventory</h1>
+      {items.length === 0 ? <p>No items yet</p> : <p>{totalWeight(items)}</p>}
+      <ul class="items">
+        {items.map((item) => (
+          <li>
+            <a href={`/items/${item.id}`}>
+              <span>{item.name}</span>
+              <span class="weight">{weight(item)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <a class="button" href="/items/new">
+        Add an item
+      </a>
+      <form method="post" action="/auth/sign-out">
+        <button class="quiet">Sign out</button>
+      </form>
+    </Page>
+  );
+}
+
+export function NewItemPage({ typed, problem }: { typed?: TypedItem; problem?: string }) {
+  return (
+    <Page title="Add an item">
+      <InventoryLink />
+      <h1>Add an item</h1>
+      <ItemForm action="/items" typed={typed} problem={problem} button="Add item" />
+    </Page>
+  );
+}
+
+export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem; problem?: string }) {
+  const { person, item, problem } = props;
+  const typed = props.typed ?? { name: item.name, weight: item.weightGrams?.toString() };
+  return (
+    <Page title={item.name}>
+      <InventoryLink />
+      <h1>{item.name}</h1>
+      <dl>
+        <dt>Owner</dt>
+        <dd>{person.name}</dd>
+        <dt>Weight</dt>
+        <dd>{weight(item)}</dd>
+      </dl>
+      <h2>Edit item</h2>
+      <ItemForm action={`/items/${item.id}`} typed={typed} problem={problem} button="Save changes" />
+    </Page>
+  );
+}
+
+function InventoryLink() {
+  return (
+    <nav>
+      <a href="/">Inventory</a>
+    </nav>
+  );
+}
+
+/** The item form's fields as text, so that a rejected entry can be corrected. */
+interface TypedItem {
+  name?: unknown;
+  weight?: unknown;
+}
+
+function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; button: string }) {
+  const { action, typed, problem, button } = props;
+  return (
+    <form method="post" action={action}>
+      {problem && <p role="alert">{problem}</p>}
+      <label>
+        Name
+        <input name="name" value={text(typed?.name)} required maxlength={longestName} autocomplete="off" />
+      </label>
+      <label>
+        Weight in grams
+        <input
+          name="weight"
+          value={text(typed?.weight)}
+          type="number"
+          min="1"
+          max={heaviestGrams}
+          placeholder="Leave empty if unknown"
+        />
+      </label>
+      <button>{button}</button>
+    </form>
+  );
+}
+
+function text(field: unknown) {
+  return typeof field === "string" ? field : "";
+}
+
+function weight({ weightGrams }: Item) {
+  return weightGrams === null ? "Unknown weight" : `${weightGrams} g`;
+}
+
+function totalWeight(items: Item[]) {
+  const known = items.reduce((total, item) => total + (item.weightGrams ?? 0), 0);
+  const missing = items.filter((item) => item.weightGrams === null).length;
+  return `${known} g known, ${missing} ${missing === 1 ? "weight" : "weights"} missing`;
+}

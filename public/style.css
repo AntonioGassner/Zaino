@@ -1,0 +1,105 @@
+:root {
+  color-scheme: light dark;
+  --accent: light-dark(#1d5c4a, #8fd3bd);
+  --on-accent: light-dark(#fff, #10231d);
+  --line: light-dark(#c9d1cd, #45504b);
+  --problem: light-dark(#a3200d, #ffb4a6);
+}
+
+body {
+  margin: 0;
+  font: 1rem/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+main {
+  max-width: 34rem;
+  margin: auto;
+  padding: 1rem;
+}
+
+a {
+  color: var(--accent);
+}
+
+nav a {
+  display: inline-block;
+  padding-block: 0.75rem;
+}
+
+h1 {
+  margin-block: 0.5rem;
+  line-height: 1.2;
+}
+
+form,
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+form {
+  gap: 1rem;
+  margin-block: 1rem;
+}
+
+input {
+  min-height: 3rem;
+  box-sizing: border-box;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  font: inherit;
+}
+
+button,
+.button {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.5rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  text-align: center;
+  text-decoration: none;
+}
+
+.quiet {
+  background: none;
+  color: var(--accent);
+}
+
+.items {
+  padding: 0;
+  list-style: none;
+}
+
+.items a {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.weight {
+  flex-shrink: 0;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+dd {
+  margin: 0;
+}
+
+[role="alert"] {
+  margin: 0;
+  color: var(--problem);
+}

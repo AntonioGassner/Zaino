@@ -10,4 +10,32 @@ Build the inventory first, then use it in a shared expedition. Test both togethe
 
 Use the [three-phone trial](docs/offline-reconciliation.md) to check what happens when people edit the plan without reception and reconnect in different orders.
 
-This repository currently contains the product specification. The existing personal prototype remains separate.
+The existing personal prototype remains separate from this repository.
+
+## Run it on your computer
+
+Zaino is a Cloudflare Worker with a D1 database. Everything below runs locally and needs no Cloudflare or Google account. You need Node.js 24.2 or later, and Chrome or Edge. Other browsers may refuse the secure sign-in cookies on `http://localhost`.
+
+1. Install the dependencies with `npm ci`.
+2. Copy the example settings with `cp .dev.vars.example .dev.vars`. Git ignores the copy.
+3. Create the local database with `npm run db:init`. Run it again after pulling new files in `migrations/`.
+4. Start the disposable identity provider with `npm run provider` and leave it running.
+5. In a second terminal, start the app with `npm run dev` and open <http://localhost:8787>.
+
+**Sign in with Google** then leads to the disposable provider, where you choose the fictional Ada or Bo. The database is kept in `.wrangler/state`, so inventories survive a restart. Delete that directory and repeat step 3 to start over.
+
+### Settings
+
+`wrangler.jsonc` holds the `DB` database binding and the defaults. `.dev.vars` overrides them on your computer. `wrangler.env` turns off Wrangler's own database explorer and request tracing, which would bypass sign-in.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `OIDC_ISSUER` | `https://accounts.google.com` | The OpenID Connect provider that verifies who is signing in |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | none | Zaino's registration with that provider. The callback path is `/auth/callback`. |
+| `FIXTURE_SIGN_IN` | `off` | `on` accepts a provider running on this computer, and only while the app runs there too |
+
+### Tests
+
+`npm test` runs everything and `npm run test:smoke` only checks that Ada can sign in and open her inventory. The tests start their own app, database and identity provider, so they need no settings and leave your local inventory alone. The first run downloads a test browser. On Linux, install its system libraries with `npx playwright install-deps chromium`.
+
+`npm run typecheck` checks the types.

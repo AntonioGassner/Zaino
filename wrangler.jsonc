@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zaino",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "assets": { "directory": "public" },
+  "vars": {
+    "OIDC_ISSUER": "https://accounts.google.com",
+    "FIXTURE_SIGN_IN": "off"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "zaino",
+      // Stage 1 runs only on this computer. A hosted database needs its own approval and ID.
+      "database_id": "local-only"
+    }
+  ]
+}

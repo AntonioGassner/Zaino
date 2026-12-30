@@ -1,0 +1,126 @@
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
+import type { CookieOptions } from "hono/utils/cookie";
+import type { Env } from "./env";
+import { finishSignIn, SignInRefused, startSignIn } from "./identity";
+import { addItem, editItem, findItem, listItems, readItemDetails } from "./inventory";
+import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage } from "./pages";
+import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
+
+const cookie = { prefix: "host", path: "/", secure: true, httpOnly: true, sameSite: "Lax" } satisfies CookieOptions;
+
+type App = { Bindings: Env; Variables: { person: Person } };
+
+const app = new Hono<App>();
+
+app.use(
+  csrf(),
+  secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'none'"],
+      styleSrc: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'none'"],
+    },
+    // "no-referrer" would also hide the origin that csrf() checks.
+    referrerPolicy: "same-origin",
+  }),
+);
+
+// Phones are shared, so the back button must never bring back the last person's pages.
+app.use(async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+});
+
+app.get("/", async (c) => {
+  const person = await signedInPerson(c);
+  if (!person) return c.html(<WelcomePage />);
+  return c.html(<InventoryPage person={person} items={await listItems(c.env.DB, person)} />);
+});
+
+app.use("/items/*", async (c, next) => {
+  const person = await signedInPerson(c);
+  if (!person) return c.html(<WelcomePage />, 401);
+  c.set("person", person);
+  await next();
+});
+
+app.get("/items/new", (c) => c.html(<NewItemPage />));
+
+app.post("/items", async (c) => {
+  const form = await c.req.parseBody();
+  const details = readItemDetails(form);
+  if ("problem" in details) return c.html(<NewItemPage typed={form} problem={details.problem} />, 400);
+  return c.redirect(`/items/${await addItem(c.env.DB, c.var.person, details)}`, 303);
+});
+
+app.get("/items/:id", async (c) => {
+  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
+  return item ? c.html(<ItemPage person={c.var.person} item={item} />) : c.notFound();
+});
+
+app.post("/items/:id", async (c) => {
+  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
+  if (!item) return c.notFound();
+  const form = await c.req.parseBody();
+  const details = readItemDetails(form);
+  if ("problem" in details) {
+    return c.html(<ItemPage person={c.var.person} item={item} typed={form} problem={details.problem} />, 400);
+  }
+  await editItem(c.env.DB, c.var.person, item.id, details);
+  return c.redirect(`/items/${item.id}`, 303);
+});
+
+app.get("/auth/sign-in", async (c) => {
+  const { destination, pending } = await startSignIn(c.env, new URL("/auth/callback", c.req.url));
+  setCookie(c, "sign-in", pending, { ...cookie, maxAge: 600 });
+  return c.redirect(destination.href, 303);
+});
+
+app.get("/auth/callback", async (c) => {
+  const identity = await finishSignIn(c.env, new URL(c.req.url), deleteCookie(c, "sign-in", cookie));
+  await endSession(c);
+  setCookie(c, "session", await openSession(c.env.DB, identity), { ...cookie, maxAge: sessionSeconds });
+  return c.redirect("/", 303);
+});
+
+app.post("/auth/sign-out", async (c) => {
+  await endSession(c);
+  return c.redirect("/", 303);
+});
+
+app.onError((error, c) => {
+  if (error instanceof HTTPException) return error.getResponse();
+  if (error instanceof SignInRefused) {
+    console.warn(`Sign-in refused: ${error.reason}`);
+    return c.html(<SignInRefusedPage />, 403);
+  }
+  console.error(describeFailure(error));
+  return c.html(<MessagePage title="Something went wrong" text="Go back and try again." />, 500);
+});
+
+app.notFound((c) => c.html(<MessagePage title="Not found" text="There is nothing here that you can see." />, 404));
+
+/** Error messages can quote what someone typed. Only the database's are known not to. */
+function describeFailure(error: Error) {
+  const cause = error.message.startsWith("D1_ERROR") ? error.message : error.name;
+  const frames = error.stack?.match(/^\s+at .*$/gm) ?? [];
+  return [cause, ...frames].join("\n");
+}
+
+async function endSession(c: Context<App>) {
+  const token = deleteCookie(c, "session", cookie);
+  if (token) await closeSession(c.env.DB, token);
+}
+
+async function signedInPerson(c: Context<App>) {
+  const token = getCookie(c, "session", "host");
+  return token ? findSignedInPerson(c.env.DB, token) : null;
+}
+
+export default app;
