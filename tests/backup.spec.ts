@@ -73,11 +73,13 @@ async function fillSource(app: App, everyone: People) {
     await itemIn(ada, "/", "Example carabiner"),
   ];
   const entry = itemEntry({ weight: "100", condition: "good", holder: "owner", location: "Example shelf" });
-  await ada.post(lamp, { multipart: { ...(await openForm(ada, lamp)), ...entry, photo: bluePhoto } });
+  const photographed = await ada.post(lamp, { multipart: { ...(await openForm(ada, lamp)), ...entry, photo: bluePhoto } });
+  expect(photographed.status()).toBe(200);
   const kits = [await addKitDirectly(ada, "Example day kit", [stove, lamp]), await addKitDirectly(ada, "Example camp kit", [stove])];
   await addNoteDirectly(ada, "Example tent of Ada's friend");
   await lendDirectly(ada, carabiners, { person: await personalCode(bo) }, "2");
-  await ada.post("/borrowed", { form: { ...(await openForm(ada, "/borrowed")), name: "Example saw", count: "1", lender: "Gil" } });
+  const saw = { ...(await openForm(ada, "/borrowed")), name: "Example saw", count: "1", lender: "Gil" };
+  expect((await ada.post("/borrowed", { form: saw })).status()).toBe(200);
 
   const stocked = await stockStash(app, everyone);
   const { stash } = stocked;
@@ -85,6 +87,7 @@ async function fillSource(app: App, everyone: People) {
   await giveAccess(dia, stash, bo);
   await permitDirectly(ada, await addItemDirectly(ada, { name: "Example tarp", condition: "good" }, redPhoto), dia);
   const tarp = await withdrawDirectly(bo, await depositDirectly(dia, stash, "Example tarp"));
+  await permitDirectly(ada, stove, dia); // Dia has not used this one yet.
 
   const club = await addSpace(app, "association", "Example Club", dia);
   await giveAccess(dia, club, bo);
@@ -97,12 +100,12 @@ async function fillSource(app: App, everyone: People) {
     await itemIn(dia, club, "Example sack"),
   ];
   const enriched = itemEntry({ name: "Example drill", weight: "2900", distinction: "with two batteries", condition: "worn", location: "Example van" });
-  await dia.post(drill, { multipart: { ...(await openForm(dia, drill)), ...enriched, photo: redPhoto } });
+  expect((await dia.post(drill, { multipart: { ...(await openForm(dia, drill)), ...enriched, photo: redPhoto } })).status()).toBe(200);
   const clubKit = await addKitDirectly(dia, "Example club kit", [rope, drill], club);
   const clubNote = await addNoteDirectly(dia, "Example winch of a neighbour", club);
   const slings = await depositDirectly(dia, stash, "Example sling", "2");
   await lendDirectly(dia, sling, { name: "Fay" }, "2");
-  await cy.post(`${slings}/sighting`, { form: await openForm(cy, slings) });
+  expect((await cy.post(`${slings}/sighting`, { form: await openForm(cy, slings) })).status()).toBe(200);
   await lendDirectly(dia, sack, { person: await personalCode(dia) });
   const ropeLoan = await lendDirectly(dia, rope, { person: await personalCode(bo) });
   expect(await importDirectly(dia, club, clubList)).toMatch(/New \(0\).*Matching \(4\).*Uncertain \(0\)/s);
@@ -241,6 +244,7 @@ test("everyone sees the same records, photos and access in the restored copy, on
   expect(Object.keys(views.dia.pages)).toEqual(expect.arrayContaining([`${club}/access`, `${stash}/access`, `${club}/lent`]));
   expect(views.ada.photos[`${lamp}/photo`]).toBe(bluePhoto.buffer.toString("base64"));
   expect(views.bo.photos[`${tarp}/photo`]).toBe(redPhoto.buffer.toString("base64"));
+  expect(JSON.stringify(views.dia.lists.depositable)).toContain("Example stove");
   // The pegs and the canister that he left in the stash.
   expect(views.bo.pages["/"].match(/<li>/g)).toHaveLength(103);
 });
@@ -288,6 +292,9 @@ test("Cy checks club and stash gear on a phone and through an agent, and manages
   // Someone at the other computer had let Cy take these supplies of Ada's.
   await page.goto(older);
   await expect(page.getByRole("button", { name: "I have taken it" })).toBeVisible();
+  await expect(fact(page, "Last checked")).toHaveText("No sighting confirmed");
+  await page.getByRole("button", { name: "I have just seen it" }).click();
+  await expect(fact(page, "Last checked")).toHaveText(/^\d+ \w+ 20\d\d$/);
 
   const agent = await clientOf(app, cy);
   const item = await use(agent, "read_item", { item: idOf(sling) });
@@ -435,8 +442,8 @@ test("no role in the app opens a backup, and neither what let people in before n
   expect(await (await dia.get("/agents")).text()).not.toContain(credentials.key);
 });
 
-test("a damaged backup leaves an empty copy empty, and nothing is restored over records", async ({ app, recovery, ada, dia }) => {
-  const { files, empty, example } = recovery;
+test("a damaged backup or the wrong key leaves an empty copy empty, and nothing is restored over records", async ({ app, recovery, ada, dia }) => {
+  const { files, source, empty, example } = recovery;
   const original = readFileSync(files.backup);
   const middle = original.length >> 1;
   const changed = Buffer.from(original);
@@ -462,10 +469,19 @@ test("a damaged backup leaves an empty copy empty, and nothing is restored over 
     expect(refused.output, damage).not.toMatch(privateContent);
   }
 
-  // Only an empty copy takes a backup, so this one still is.
+  const otherUnlockKey = join(files.directory, "other-unlock.key");
+  expect(makeKeys(join(files.directory, "other-save.key"), otherUnlockKey).status).toBe(0);
+  for (const [key, reason] of [[files.saveKey, "is not an unlock key"], [otherUnlockKey, "this is not the key that unlocks it"]]) {
+    const refused = runScript("backup:restore", copy.path, key, files.backup);
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain(reason);
+  }
+
+  // Only a copy without records takes a backup, and each restore stores its own photos. So the refused ones left nothing.
   const restored = runScript("backup:restore", copy.path, files.unlockKey, files.backup);
   expect(restored.status, restored.output).toBe(0);
   expect(restored.output).not.toMatch(privateContent);
+  expect(storedPhotos({ state: copy.path })).toBe(storedPhotos({ state: source }));
 
   const seen = async () => [await recordsOf(ada, ["/", example.lamp, "/kits", "/lent"]), await recordsOf(dia, [example.club, example.stash])];
   const before = await seen();
@@ -549,8 +565,8 @@ test("a backup has its name only once it is whole, even if the computer stops wh
   expect([...open(path, createPrivateKey(unlockKey))].map(String)).toEqual(["records", "photo"]);
 });
 
-test("the backup file alone shows nothing, and only the unlock key opens it", async ({ recovery }) => {
-  const { files, empty, credentials } = recovery;
+test("the backup file alone shows nothing, and no key replaces another", async ({ recovery }) => {
+  const { files, credentials } = recovery;
   const [saveKey, unlockKey, backup] = [files.saveKey, files.unlockKey, files.backup].map((path) => readFileSync(path));
   const keyBody = (pem: Buffer) => Buffer.from(pem.toString().split("\n")[1], "base64");
   // The last 32 bytes of either key are the key itself.
@@ -559,14 +575,6 @@ test("the backup file alone shows nothing, and only the unlock key opens it", as
     expect(backup.includes(secret)).toBe(false);
   }
 
-  using copy = copyOf(empty);
-  const [otherSaveKey, otherUnlockKey] = [join(files.directory, "other-save.key"), join(files.directory, "other-unlock.key")];
-  expect(makeKeys(otherSaveKey, otherUnlockKey).status).toBe(0);
-  for (const [key, reason] of [[files.saveKey, "is not an unlock key"], [otherUnlockKey, "this is not the key that unlocks it"]]) {
-    const refused = runScript("backup:restore", copy.path, key, files.backup);
-    expect(refused.status).toBe(1);
-    expect(refused.output).toContain(reason);
-  }
   const third = join(files.directory, "third.key");
   for (const [save, unlock] of [[third, files.unlockKey], [files.saveKey, third]]) {
     const refused = makeKeys(save, unlock);
@@ -576,6 +584,4 @@ test("the backup file alone shows nothing, and only the unlock key opens it", as
   }
   expect(readFileSync(files.saveKey).equals(saveKey)).toBe(true);
   expect(readFileSync(files.unlockKey).equals(unlockKey)).toBe(true);
-  const restored = runScript("backup:restore", copy.path, files.unlockKey, files.backup);
-  expect(restored.status, restored.output).toBe(0);
 });
