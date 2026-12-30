@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import type { App } from "./support/app.ts";
-import { clientOf, idOf, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
+import { clientOf, idOf, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addKitDirectly,
@@ -16,12 +16,6 @@ import {
   signIn,
   test,
 } from "./support/test.ts";
-
-/** Where the forms on the person's page of agents lead, one for each request that waits. */
-async function openRequests(person: APIRequestContext) {
-  const page = await (await person.get("/agents")).text();
-  return [...page.matchAll(/action="(\/agents\/requests\/[^"]+)\/confirm"/g)].map(([, path]) => path);
-}
 
 /** Example Club with one of each record, which Dia administers and to which Cy contributes. */
 async function fillClub(app: App, dia: APIRequestContext, cy: APIRequestContext) {

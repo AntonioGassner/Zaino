@@ -1,13 +1,13 @@
 import type { APIRequestContext } from "@playwright/test";
 import { alter } from "./support/app.ts";
-import { clientOf, idOf, openClient, refusal, use } from "./support/agent.ts";
+import { clientOf, idOf, openClient, openRequests, refusal, use } from "./support/agent.ts";
 import { addItemDirectly, addSpace, expect, giveAccess, personalCode, recordsOf, redPhoto, signIn, test } from "./support/test.ts";
 
 /** The path of the only request that waits for the person. */
 async function openRequest(person: APIRequestContext) {
-  const paths = [...(await (await person.get("/agents")).text()).matchAll(/action="(\/agents\/requests\/[^"]+)\/confirm"/g)];
+  const paths = await openRequests(person);
   expect(paths).toHaveLength(1);
-  return paths[0][1];
+  return paths[0];
 }
 
 /** A clear match, a new item and one that may be the club's 60 m rope. */

@@ -85,3 +85,9 @@ async function callTool(agent: Client, name: string, input: Record<string, unkno
   if (answer.type !== "text") throw new Error(`${name} answered with ${answer.type}`);
   return { text: answer.text, isError };
 }
+
+/** Where the forms on the person's page of agents lead, one for each request that waits. */
+export async function openRequests(person: APIRequestContext) {
+  const page = await (await person.get("/agents")).text();
+  return [...page.matchAll(/action="(\/agents\/requests\/[^"]+)\/confirm"/g)].map(([, path]) => path);
+}
