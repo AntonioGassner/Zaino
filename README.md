@@ -56,7 +56,7 @@ The preview saves nothing in the inventory. It shows three groups:
 - **Matching** rows are here already, because they were imported before or because exactly one item has the same name and the same text about what sets it apart. Zaino keeps what it knows and shows where the list differs. Check a difference to replace that one detail.
 - **Uncertain** rows may be gear that is already here, or are in the list more than once. They stay out until you say which item each one is, or that it is new.
 
-Zaino remembers which item each row became. You can import the list again after you renamed an item, added a photo or corrected a detail, and get no duplicates. A row counts as another one when its `name` or `distinction` changes in the list. Holders, supplies, photos and sightings are not part of a list, so add them in Zaino.
+Zaino remembers which item each row became. You can import the list again after you renamed an item, added a photo or corrected a detail, and get no duplicates. A row counts as another one when its `name` or `distinction` changes in the list. Rows that have both in common are told apart by their other columns, so one of them becomes uncertain when these change. Holders, supplies, photos and sightings are not part of a list, so add them in Zaino.
 
 If the inventory changes before you press **Import**, so that the preview is no longer right, nothing is saved and you see a new one. An open preview is yours alone. It ends after a day, when you cancel it, or when you may no longer import there. All of this is a [default to try](docs/requirements.md#defaults-to-try).
 

@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
+import type { APIRequestContext, APIResponse, Page, TestInfo } from "@playwright/test";
 import { clientOf, idOf, readPhoto, use } from "./support/agent.ts";
 import {
   addItemDirectly,
@@ -71,6 +71,15 @@ async function importDirectly(person: APIRequestContext, inventory: string, list
   const applied = await person.post(new URL(preview.url()).pathname, { form: hiddenFields(shown) });
   expect(applied.status()).toBe(200);
   return shown;
+}
+
+/** Sends the form of the preview with these choices. */
+async function applyDirectly(person: APIRequestContext, preview: APIResponse, choices: { resolve?: string[]; replace?: string[] }) {
+  const form = new URLSearchParams(hiddenFields(await preview.text()));
+  for (const choice of choices.resolve ?? []) form.append("resolve[]", choice);
+  for (const choice of choices.replace ?? []) form.append("replace[]", choice);
+  const headers = { "content-type": "application/x-www-form-urlencoded" };
+  return person.post(new URL(preview.url()).pathname, { data: form.toString(), headers });
 }
 
 const group = (page: Page, name: string) => page.getByRole("region", { name });
@@ -256,9 +265,7 @@ test("what cannot be told apart stays uncertain and choices that the preview doe
   }
   expect(await recordsOf(dia, paths)).toEqual(before);
 
-  const form = new URLSearchParams([["version", version], ["resolve[]", "6 new"], ["resolve[]", "7 new"]]);
-  const headers = { "content-type": "application/x-www-form-urlencoded" };
-  expect((await dia.post(new URL(preview.url()).pathname, { data: form.toString(), headers })).status()).toBe(200);
+  expect((await applyDirectly(dia, preview, { resolve: ["6 new", "7 new"] })).status()).toBe(200);
   const inventory = await (await dia.get(club)).text();
   expect(inventory.match(/<li>/g)).toHaveLength(5);
   expect((await (await upload(dia, club, list)).text())).toMatch(/New \(0\).*Matching \(4\).*Uncertain \(3\)/s);
@@ -405,4 +412,46 @@ test("only who manages an inventory can preview against it or import into it, un
   }
   expect((await ada.post(adasImport.path, { form: adasImport.form })).status()).toBe(200);
   expect(await (await ada.get("/")).text()).toContain("3000 g known");
+});
+
+test("rows that differ only in details match the items that they became, however the list is sorted or cut", async ({ ada }) => {
+  const [good, worn, mat] = ["Example tent,1000,good\n", "Example tent,2000,worn\n", "Example mat,500,good\n"];
+  const preview = (rows: string) => upload(ada, "", `name,weight_grams,condition\n${rows}`);
+  const added = await applyDirectly(ada, await preview(good + worn + mat + mat), { resolve: ["2 new", "3 new", "4 new", "5 new"] });
+  expect(added.status()).toBe(200);
+
+  for (const rows of [worn + good, worn, good]) {
+    const shown = await (await preview(rows)).text();
+    expect(shown).toMatch(/New \(0\).*Uncertain \(0\)/s);
+    expect(shown).not.toContain("Replace the");
+  }
+  const changed = "Example tent,1500,good\n";
+  expect(await (await preview(changed + worn)).text()).toMatch(/Matching \(1\).*Row 3.*Uncertain \(1\).*Row 2.*It is Example tent/s);
+  expect(await (await preview(changed)).text()).toMatch(/Matching \(0\).*Uncertain \(1\).*Row 2.*It is Example tent.*It is Example tent/s);
+
+  // Either mat may be the one that is gone from the list, until someone says which.
+  const cut = await preview(mat);
+  const [, first] = (await cut.text()).match(/Uncertain \(1\).*?<option value="(2 [\da-f-]{36})"/s)!;
+  expect((await applyDirectly(ada, cut, { resolve: [first] })).status()).toBe(200);
+  expect(await (await preview(mat)).text()).toMatch(/Matching \(1\).*Uncertain \(0\)/s);
+  expect(await (await preview(mat + mat)).text()).toMatch(/Matching \(2\).*Uncertain \(0\)/s);
+  expect((await (await ada.get("/")).text()).match(/<li>/g)).toHaveLength(4);
+});
+
+test("an item that two rows of the list have stood for is matched to neither until someone decides", async ({ ada }) => {
+  const preview = (rows: string) => upload(ada, "", `name,distinction\n${rows}`);
+  await importDirectly(ada, "", "name,distinction\nExample rope,\n");
+  const [, path] = (await (await ada.get("/")).text()).match(/href="(\/items\/[\da-f-]{36})"/)!;
+  const rope = idOf(path);
+  expect((await applyDirectly(ada, await preview("Example rope,60 m\n"), { resolve: [`2 ${rope}`] })).status()).toBe(200);
+  await ada.post(path, { form: { ...(await openForm(ada, path)), ...itemEntry({ name: "Example long line" }) } });
+
+  const both = await preview("Example rope,\nExample rope,60 m\n");
+  const offers = new RegExp(`Matching \\(0\\).*Uncertain \\(2\\).*value="2 ${rope}".*value="3 ${rope}"`, "s");
+  expect(await both.text()).toMatch(offers);
+  expect((await applyDirectly(ada, both, { resolve: ["2 new", `3 ${rope}`] })).status()).toBe(200);
+
+  const again = await (await preview("Example rope,\nExample rope,60 m\n")).text();
+  expect(again).toMatch(new RegExp(`Matching \\(2\\).*Row 3.*href="/items/${rope}".*Uncertain \\(0\\)`, "s"));
+  expect((await (await ada.get("/")).text()).match(/<li>/g)).toHaveLength(2);
 });

@@ -166,52 +166,83 @@ export async function openImport(db: D1Database, person: Person, id: string): Pr
 /** What makes two pieces of gear surely the same: the name and what sets them apart. */
 const identityOf = ({ name, distinction }: Pick<ItemDetails, "name" | "distinction">) => JSON.stringify([name, distinction].map(plain));
 
+/** What a row is remembered by: all that it says and, if the list has the same row several times, how many there are and which one it is. */
+function keysOf(listed: ListedRow[]) {
+  const contents = listed.map((row) => JSON.stringify(details.map((detail) => plain(String(row[detail] ?? "")))));
+  const total = Map.groupBy(contents, (content) => content);
+  const seen = new Map<string, number>();
+  return contents.map((content) => {
+    seen.set(content, (seen.get(content) ?? 0) + 1);
+    return JSON.stringify([...JSON.parse(content), seen.get(content), total.get(content)!.length]); // It was counted above.
+  });
+}
+
+/** The identity of the row that `keysOf` made the key for. */
+function identityOfKey(key: string) {
+  const values: string[] = JSON.parse(key);
+  return identityOf({ name: values[details.indexOf("name")], distinction: values[details.indexOf("distinction")] });
+}
+
 /**
  * Finds what each row stands for. `imported` tells the item of each row that was imported before. No item matches two rows,
  * and only gear of this inventory is ever compared.
  */
 function planRows(listed: ListedRow[], items: Item[], imported: Map<string, string>): PlannedRow[] {
-  const repeats = new Map<string, number>();
-  const rows = listed.map((row) => {
-    const identity = identityOf(row);
-    const repeat = (repeats.get(identity) ?? 0) + 1;
-    repeats.set(identity, repeat);
-    return { listed: row, identity, key: `${identity} ${repeat}` };
-  });
+  const keys = keysOf(listed);
+  const rows = listed.map((row, index) => ({ listed: row, identity: identityOf(row), key: keys[index] }));
+  const repeats = Map.groupBy(rows, ({ identity }) => identity);
+  const isRepeated = (identity: string) => repeats.get(identity)!.length > 1; // Every identity is in there.
+  const known = new Map<string, Set<string>>();
+  for (const [key, id] of imported) {
+    const identity = identityOfKey(key);
+    known.set(identity, (known.get(identity) ?? new Set()).add(id));
+  }
+  const knownOf = (identity: string) => [...(known.get(identity) ?? [])];
 
+  // A row that has changed since is still the same gear if it can be no other row, before or now.
+  const claimed = Map.groupBy(rows, ({ key, identity }) => {
+    const ids = knownOf(identity);
+    return imported.get(key) ?? (ids.length === 1 && !isRepeated(identity) ? ids[0] : undefined);
+  });
   const matches = new Map<string, Item>();
-  const matched = new Set<Item>();
-  const match = (key: string, item: Item | undefined) => {
-    if (!item || matched.has(item)) return;
-    matches.set(key, item);
-    matched.add(item);
-  };
-  const byId = new Map(items.map((item) => [item.id, item]));
-  for (const { key } of rows) match(key, byId.get(imported.get(key) ?? ""));
-  const alike = Map.groupBy(items.filter((item) => !matched.has(item)), identityOf);
+  for (const item of items) {
+    const claims = claimed.get(item.id) ?? [];
+    if (claims.length === 1) matches.set(claims[0].key, item);
+  }
+  const alike = Map.groupBy(items.filter(({ id }) => !claimed.has(id)), identityOf);
   for (const { key, identity } of rows) {
     const same = alike.get(identity) ?? [];
-    if (!imported.has(key) && repeats.get(identity) === 1 && same.length === 1) match(key, same[0]);
+    if (!known.has(identity) && !isRepeated(identity) && same.length === 1) matches.set(key, same[0]);
   }
 
+  const matched = new Set(matches.values());
   const taken = new Set([...matched].map(identityOf));
   const others = items.filter((item) => !matched.has(item)).map((item) => ({ item, words: wordsOf(item) }));
   return rows.map(({ listed, identity, key }) => {
     const item = matches.get(key);
     if (item) return { listed, key, group: "matching", item, differences: differencesOf(listed, item) };
     const words = wordsOf(listed);
+    const ids = knownOf(identity);
     const candidates = others
-      .filter((other) => plain(other.item.name) === plain(listed.name) || other.words.isSubsetOf(words) || words.isSubsetOf(other.words))
+      .filter(
+        (other) =>
+          ids.includes(other.item.id) ||
+          plain(other.item.name) === plain(listed.name) ||
+          other.words.isSubsetOf(words) ||
+          words.isSubsetOf(other.words),
+      )
       .map(({ item }) => item);
-    const reason = imported.has(key)
-      ? "This row was imported before, but its item is no longer in this inventory or matches another row."
-      : repeats.get(identity)! > 1 // Every identity was counted above.
-        ? "The list has more than one row like this."
-        : taken.has(identity)
-          ? "The item like this matches another row."
-          : candidates.length > 0
-            ? "It may be gear that is already here."
-            : null;
+    const reason = isRepeated(identity)
+      ? "The list has more than one row like this."
+      : ids.length > 1
+        ? "More than one item was imported from rows like this."
+        : ids.length === 1
+          ? "This row was imported before, but its item is no longer in this inventory or matches another row."
+          : taken.has(identity)
+            ? "The item like this matches another row."
+            : candidates.length > 0
+              ? "It may be gear that is already here."
+              : null;
     return reason ? { listed, key, group: "uncertain", reason, candidates } : { listed, key, group: "new" };
   });
 }
