@@ -321,11 +321,14 @@ app.use("/spaces/:space/access/*", openSpace, requireAdministrator);
 app.get("/spaces/:space/access", (c) => showAccess(c));
 
 app.post("/spaces/:space/access", async (c) => {
-  const { space } = c.var;
+  const { person, space } = c.var;
   const form = await c.req.parseBody();
   const grant = readGrant(form);
   if ("problem" in grant) return showAccess(c, 400, grant.problem, form);
-  if (await grantAccess(c.env.DB, space, grant)) return c.redirect(`${pathOf(space)}/access`, 303);
+  if (await grantAccess(c.env.DB, space, grant)) {
+    // People who made themselves a contributor cannot open the access page any more.
+    return c.redirect(grant.id === person.id ? pathOf(space) : `${pathOf(space)}/access`, 303);
+  }
   if (await hasAccess(c.env.DB, space, grant.id)) return showAccess(c, 409, needsAdministrator(space));
   return showAccess(c, 400, "Nobody here has this code. Ask the person to copy it from their own page.", form);
 });

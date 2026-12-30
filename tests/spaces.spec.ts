@@ -447,6 +447,17 @@ test("an administrator whose access ends while their grant is still arriving giv
   expect(await (await dia.get(`${club}/access`)).text()).not.toContain(cysCode);
 });
 
+test("an administrator who becomes a contributor is shown the club, not a refusal", async ({ app, cy, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", dia);
+  await giveAccess(dia, club, cy, "administrator");
+
+  const changed = await dia.post(`${club}/access`, { form: { person: await personalCode(dia), role: "contributor" } });
+
+  expect(changed.status()).toBe(200);
+  expect(await changed.text()).toContain("<h1>Example Club</h1>");
+  expect((await dia.get(`${club}/access`)).status()).toBe(403);
+});
+
 test("the only administrator can neither be removed nor become a contributor", async ({ app, cy, dia }) => {
   const club = await addSpace(app, "association", "Example Club", dia);
   await giveAccess(dia, club, cy);
