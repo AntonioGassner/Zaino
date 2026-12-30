@@ -1,4 +1,4 @@
-import { awayPieces, holderKey, longestText, noPieces, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
+import { awayPieces, endPermissions, holderKey, longestText, noPieces, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
 import type { Person } from "./sessions";
 import { listSharedSpaces, nobodyHasCode, personalSpace, type Space } from "./spaces";
 
@@ -143,6 +143,7 @@ export async function lend(
       .prepare("INSERT INTO loans (id, item_id, count, holder_id, holder_name) SELECT ?, ?, ?, ?, ? WHERE changes() = 1")
       .bind(newId, itemId, pieces, recipient.id, recipient.name),
     db.prepare("SELECT 1 FROM loans WHERE id = ? AND item_id = ?").bind(newId, itemId),
+    endPermissions(db, itemId),
   ]);
   return lent.results.length > 0;
 }

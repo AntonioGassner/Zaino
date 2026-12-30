@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { awayPieces, changeCondition, splitItem, type Change, type Condition, type Item } from "./inventory";
+import { awayPieces, changeCondition, endPermissions, splitItem, type Change, type Condition, type Item } from "./inventory";
 import { lostSpace } from "./loans";
 import type { Person } from "./sessions";
 import { nobodyHasCode, type Space } from "./spaces";
@@ -117,7 +117,7 @@ const authorities = `WITH authorities AS (
 /** A permission counts only while whoever gave it may still record the deposit themselves. */
 const openPermissions = `deposit_permissions AS permissions JOIN authorities
   ON person_id = giver_id AND can_permit AND authorities.item_id = permissions.item_id AND authorities.loan_id IS permissions.loan_id
-    AND authorities.count >= permissions.count AND (permissions.loan_id IS NULL OR last_change = loan_change)`;
+    AND (permissions.loan_id IS NULL OR last_change = loan_change)`;
 
 const depositableGear = `${authorities},
   chances AS (
@@ -210,6 +210,7 @@ export async function deposit(
         gear.loanId ? 1 : 0,
       ),
     db.prepare("DELETE FROM deposit_permissions WHERE id = ? AND changes() = 1").bind(gear.id),
+    endPermissions(db, gear.itemId),
   ]);
 }
 

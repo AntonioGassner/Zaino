@@ -51,7 +51,7 @@ A stash holds gear of several owners. Open it under **Associations and stashes**
 - what you borrowed, or what is lent from an inventory that you manage
 - what someone else lets you record
 
-For the last one, whoever has the gear or manages it in its inventory opens it, presses **Let someone record that you left it in a stash** and enters your personal code. That covers one deposit of that gear and shows you nothing else of its owner's. They can take it back until you use it. An agent cannot give this permission.
+For the last one, whoever has the gear or manages it in its inventory opens it, presses **Let someone record that you left it in a stash** and enters your personal code. That covers one deposit of that gear and shows you nothing else of its owner's. They can take it back until you use it, and it ends for good when too few pieces are left on hand, the gear changes hands or its owner is corrected, or they lose the access that let them give it. An agent cannot give this permission.
 
 A deposit keeps the owner, who left the gear, who recorded it and the day apart. It ends the loan of whoever left borrowed gear and makes nobody responsible while the gear is stored. Everyone with a role in the stash can check the gear, change its condition and take it with **I have taken it**, which makes them its holder. If only some of an owner's identical pieces are stored and their condition changes, they become an item of their own.
 

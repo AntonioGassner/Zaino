@@ -8,8 +8,10 @@ import {
   expectColour,
   fact,
   giveAccess,
+  itemEntry,
   lendDirectly,
   openForm,
+  openSplitForm,
   permitDirectly,
   personalCode,
   recordsOf,
@@ -211,6 +213,44 @@ test("a permission covers one deposit of that gear, and ends when it is used, ta
   for (const [holder, next] of [[bo, cy], [cy, bo]]) {
     await holder.post(`${loan}/handover`, { form: { ...(await openForm(holder, loan)), person: await personalCode(next), name: "" } });
     expect(await listed()).toBe(false);
+  }
+});
+
+test("a permission that ended stays ended when the pieces or the giver's access come back", async ({ app, ada, cy, dia }) => {
+  const [club, right] = [await addSpace(app, "association", "Example Club", ada), await addSpace(app, "association", "Example Diving Club", ada)];
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  await giveAccess(ada, club, cy, "administrator");
+  await giveAccess(dia, stash, cy);
+  const rope = await addItemDirectly(cy, { name: "Example rope", count: "4" }, undefined, club);
+  const canister = await addItemDirectly(ada, { name: "Example canister" });
+  await permitDirectly(ada, canister, dia);
+  const loan = await withdrawDirectly(cy, await depositDirectly(dia, stash, "Example canister"));
+
+  const edit = async (count: string) => cy.post(rope, { form: { ...(await openForm(cy, rope)), ...itemEntry({ name: "Example rope", count }) } });
+  const correct = async (from: string, to: string) =>
+    ada.post(`${from}/owner`, { form: { ...(await openForm(ada, from)), owner: to.split("/")[2] } });
+  const revoke = async (administrator: typeof ada, space: string) =>
+    administrator.post(`${space}/access/revoke`, { form: { person: await personalCode(cy) } });
+  for (const [reason, gear, end, restore] of [
+    ["lent", rope, () => lendDirectly(cy, rope, { name: "Fay" }), async () => {
+      const lent = (await (await cy.get(rope)).text()).match(/action="([^"]+\/return)"/)![1];
+      await cy.post(lent, { form: { seen: "", change: crypto.randomUUID() } });
+    }],
+    ["fewer", rope, () => edit("3"), () => edit("4")],
+    ["split", rope, async () => cy.post(`${rope}/split`, { form: await openSplitForm(cy, rope) }), () => edit("4")],
+    ["another owner", rope, () => correct(rope, right), () => correct(rope, club)],
+    ["contributor", rope, () => giveAccess(ada, club, cy), () => giveAccess(ada, club, cy, "administrator")],
+    ["revoked", rope, () => revoke(ada, club), () => giveAccess(ada, club, cy, "administrator")],
+    ["out of the stash", loan, () => revoke(dia, stash), () => giveAccess(dia, stash, cy)],
+  ] as const) {
+    const allowed = async () => (await (await dia.get(`${stash}/deposits/new`)).text()).includes("Allowed by Cy");
+    await permitDirectly(cy, gear, dia);
+    expect(await allowed(), reason).toBe(true);
+    await end();
+    expect(await allowed(), reason).toBe(false);
+    await restore();
+    expect((await cy.get(`/gear/${gear.split("/")[2]}/permission`)).status(), reason).toBe(200);
+    expect(await allowed(), reason).toBe(false);
   }
 });
 

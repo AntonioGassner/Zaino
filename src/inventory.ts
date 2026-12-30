@@ -130,6 +130,16 @@ function readRow<Row extends ItemRow>(row: Row) {
 export const awayPieces = `((SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)
   + (SELECT coalesce(sum(deposits.count), 0) FROM deposits WHERE item_id = items.id))`;
 
+/** Ends the permissions to deposit more of the item's pieces than are on hand now, so that they do not come back with the pieces. */
+export function endPermissions(db: D1Database, itemId: string) {
+  return db
+    .prepare(
+      `DELETE FROM deposit_permissions
+       WHERE item_id = ?1 AND loan_id IS NULL AND count > (SELECT items.count - ${awayPieces} FROM items WHERE items.id = ?1)`,
+    )
+    .bind(itemId);
+}
+
 /** The usable content of an item form for this owner, or what its sender needs to correct. */
 export async function readItemEntry(owner: Space, form: Record<string, unknown>): Promise<ItemEntry | { problem: string }> {
   const details = readItemDetails(owner, form);
@@ -376,6 +386,7 @@ export async function editItem(env: Env, owner: Space, id: string, entry: ItemEn
          WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)`,
         // Sending the form twice finds its own change the second time.
       ).bind(...editableColumns(owner, entry), photoKey, change, id, owner.id, seen, change),
+      endPermissions(env.DB, id),
     ]);
     isSaved = update.meta.changes > 0;
     return isSaved ? photoKey && before.results[0].photoKey : photoKey;
@@ -399,7 +410,8 @@ export async function changeCondition(
 }
 
 /**
- * Records that the item belongs to another association than was recorded, and takes it out of the kits of the wrong one.
+ * Records that the item belongs to another association than was recorded, takes it out of the kits of the wrong one and ends
+ * the permissions to deposit it.
  * Returns false and changes nothing in the same case as `editItem`. A form sent twice at once finds the item with either
  * owner.
  */
@@ -410,6 +422,7 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
     db
       .prepare("UPDATE items SET owner_id = ?1, last_change = ?2 WHERE id = ?3 AND owner_id IN (?1, ?4) AND last_change IN (?2, ?5)")
       .bind(right.id, change, id, owner.id, seen),
+    db.prepare("DELETE FROM deposit_permissions WHERE changes() > 0 AND item_id = ?").bind(id),
     db.prepare(`UPDATE kits SET last_change = ?2 WHERE ${wrongKits}`).bind(id, change),
     db.prepare(`DELETE FROM kit_items WHERE item_id = ?1 AND kit_id IN (SELECT id FROM kits WHERE ${wrongKits})`).bind(id),
   ]);
@@ -452,6 +465,7 @@ export async function splitItem(env: Env, owner: Pick<Space, "id">, id: string, 
         `UPDATE kits SET last_change = ?1
          WHERE changes() > 0 AND id IN (SELECT kit_id FROM kit_items WHERE item_id = ?1)`,
       ).bind(entry.newId),
+      endPermissions(env.DB, id),
     ]);
     return split.meta.changes === 0 ? photoKey : null;
   });
