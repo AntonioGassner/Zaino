@@ -4,7 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { getPlatformProxy } from "wrangler";
-import { CannotOpen, createKeys, open, seal } from "./sealed-file.ts";
+import { CannotOpen, createKeys, open, Refusal, seal } from "./sealed-file.ts";
 
 /**
  * Tables that stay out of every backup. The first three would let someone act as another person, and the last holds lists that
@@ -19,9 +19,6 @@ interface Records {
   /** The rows of each table in the order in which they were added, which some lists show. */
   tables: Record<string, Record<string, unknown>[]>;
 }
-
-/** The reason why nothing was done, for the person at this computer. It never quotes a record. */
-class Refusal extends Error {}
 
 /** The local database and photos, as `npm run dev` uses them. */
 async function openStorage(persistTo = ".wrangler/state") {

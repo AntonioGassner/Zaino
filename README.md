@@ -112,7 +112,7 @@ Photos from agents must be JPEG images of at most 1280 pixels with nothing but t
 A PC backup is one encrypted file with the records, photos and access of everyone. Only someone at the computer that runs Zaino can save or restore one, with the commands below. No page of the app and no agent can do it, whatever someone's role is.
 
 1. Make the two keys once with `npm run backup:keys -- ../zaino-save.key ../zaino-unlock.key`. Keep the unlock key somewhere else, such as on a USB stick in a drawer, and never beside the backups. Without it no backup can be opened, and nobody can replace it.
-2. Save a backup with `npm run backup:save -- ../zaino-save.key ../zaino-2026-03-05.backup`. The app can keep running. The command never replaces a file.
+2. Save a backup with `npm run backup:save -- ../zaino-save.key ../zaino-2026-03-05.backup`. The app can keep running. The command never replaces a file. If it is interrupted, it leaves a file that ends in `.partial`, which is not a backup. Delete that file before you save again under the same name.
 3. Try each backup in an empty copy, which leaves your own records alone:
 
 ```sh

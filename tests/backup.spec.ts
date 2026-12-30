@@ -1,6 +1,8 @@
 import type { APIRequestContext, PlaywrightWorkerArgs } from "@playwright/test";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createPrivateKey, createPublicKey } from "node:crypto";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createKeys, open, seal } from "../scripts/sealed-file.ts";
 import { agentKey, clientOf, idOf, openClient, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import { alter, initialize, makeKeys, runScript, startApp, startScript, storedPhotos, temporaryState, type App } from "./support/app.ts";
 import { people, type Person, type Provider } from "./support/provider.ts";
@@ -531,6 +533,20 @@ test("a backup is saved whole or not at all, and never over another file", async
   const misfit = runScript("backup:restore", older.path, files.unlockKey, files.backup);
   expect(misfit.status).toBe(1);
   expect(misfit.output).toContain("up to 0012_imported_row_keys.sql");
+});
+
+test("a backup has its name only once it is whole, even if the computer stops while it is saved", async () => {
+  using directory = temporaryState();
+  const path = join(directory.path, "zaino.backup");
+  const { saveKey, unlockKey } = createKeys();
+  async function* parts() {
+    yield Buffer.from("records");
+    expect(readdirSync(directory.path)).toEqual(["zaino.backup.partial"]);
+    yield Buffer.from("photo");
+  }
+  await seal(path, createPublicKey(saveKey), parts());
+  expect(readdirSync(directory.path)).toEqual(["zaino.backup"]);
+  expect([...open(path, createPrivateKey(unlockKey))].map(String)).toEqual(["records", "photo"]);
 });
 
 test("the backup file alone shows nothing, and only the unlock key opens it", async ({ recovery }) => {

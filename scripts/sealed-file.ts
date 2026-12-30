@@ -7,13 +7,16 @@ import {
   hkdfSync,
   type KeyObject,
 } from "node:crypto";
-import { closeSync, fsyncSync, openSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 
 /** What every sealed file starts with. */
 const format = Buffer.from("Zaino sealed file 1\n");
 const cipher = "aes-256-gcm";
 const tagBytes = 16;
 const publicKeyBytes = 44;
+
+/** The reason why nothing was done, for the person at this computer. It never quotes a record. */
+export class Refusal extends Error {}
 
 /** The file was changed, is not complete, or was sealed for another key. Nobody can tell which. */
 export class CannotOpen extends Error {}
@@ -55,24 +58,30 @@ function sealPart(key: Buffer, number: number, part: Uint8Array) {
 
 /**
  * Writes the parts, none of which is empty, to a new file that only the unlock key opens. Leaves no file behind when a part
- * cannot be had, and never replaces one.
+ * cannot be had, and never replaces one. The file has another name until it is whole, because this can stop at any time.
  */
 export async function seal(path: string, saveKey: KeyObject, parts: AsyncIterable<Uint8Array>) {
   const own = generateKeyPairSync("x25519");
   const sender = bytesOf(own.publicKey);
   const key = fileKey(own.privateKey, saveKey, bytesOf(saveKey), sender);
-  const file = openSync(path, "wx", 0o600);
+  const unfinished = `${path}.partial`;
+  const file = openSync(unfinished, "wx", 0o600);
   try {
-    writeFileSync(file, Buffer.concat([format, sender]));
-    let number = 0;
-    for await (const part of parts) writeFileSync(file, sealPart(key, number++, part));
-    // An empty part marks the end, so that a file that was cut off does not open.
-    writeFileSync(file, sealPart(key, number, Buffer.alloc(0)));
-    fsyncSync(file);
-    closeSync(file);
+    try {
+      // Renaming would replace it. Only one process at a time gets here, because of the unfinished file.
+      if (existsSync(path)) throw new Refusal(`Nothing was saved, because this file already exists: ${path}`);
+      writeFileSync(file, Buffer.concat([format, sender]));
+      let number = 0;
+      for await (const part of parts) writeFileSync(file, sealPart(key, number++, part));
+      // An empty part marks the end, so that a file that was cut off does not open.
+      writeFileSync(file, sealPart(key, number, Buffer.alloc(0)));
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(unfinished, path);
   } catch (error) {
-    closeSync(file);
-    rmSync(path);
+    rmSync(unfinished);
     throw error;
   }
 }

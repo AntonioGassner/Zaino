@@ -4,3 +4,4 @@ node_modules/
 test-results/
 *.key
 *.backup
+*.backup.partial
