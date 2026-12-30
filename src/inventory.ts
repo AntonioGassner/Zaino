@@ -109,7 +109,7 @@ function readItemDetails(owner: Space, form: Record<string, unknown>): Omit<Item
   const name = readText(form.name);
   if (!name) return { problem: `Give the item a name of up to ${longestText} characters.` };
   const count = readPieces(form.count);
-  if (count === null) return { problem: `Give the number of pieces as a whole number from 1 to ${highestCount}.` };
+  if (count === null) return { problem: noPieces };
   const weightGrams = readWholeNumber(form.weight, heaviestGrams);
   if (weightGrams === null && readText(form.weight) !== "") {
     return { problem: `Give the weight in whole grams up to ${heaviestGrams}, or leave it empty if you don't know it.` };
@@ -160,6 +160,8 @@ export function readText(field: unknown) {
 
 /** null unless the field is a number of pieces that an item can have. */
 export const readPieces = (field: unknown) => readWholeNumber(field, highestCount);
+
+export const noPieces = `Give the number of pieces as a whole number from 1 to ${highestCount}.`;
 
 /** null unless the field is a whole number from 1 to `highest`. */
 function readWholeNumber(field: unknown, highest: number) {

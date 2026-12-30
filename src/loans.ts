@@ -1,4 +1,4 @@
-import { highestCount, holderKey, lentPieces, longestText, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
+import { holderKey, lentPieces, longestText, noPieces, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
 import type { Person } from "./sessions";
 import { listSharedSpaces, nobodyHasCode, personalSpace, type Space } from "./spaces";
 
@@ -48,7 +48,7 @@ export function readBorrowedEntry(form: Record<string, unknown>): BorrowedEntry 
   const [gear, owner] = [readText(form.name), readText(form.lender)];
   if (!gear || !owner) return { problem: `Say what you borrowed and who owns it, each in up to ${longestText} characters.` };
   const count = readPieces(form.count);
-  return count === null ? { problem: `Give the number of pieces as a whole number from 1 to ${highestCount}.` } : { gear, count, owner };
+  return count === null ? { problem: noPieces } : { gear, count, owner };
 }
 
 /** Records gear that the person has now. Adding the same identifier again changes nothing. */
