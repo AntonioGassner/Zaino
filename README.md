@@ -33,7 +33,7 @@ Only someone at this computer can start an association or a stash, because it ne
 
 The administrators then open it in the app and use **Access** to add contributors or other administrators by their personal codes, and to revoke access. The code only names a person and opens nothing. The last administrator cannot be removed, until it is decided who may appoint a successor.
 
-What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. In a stash they also record deposits, withdrawals and what is left of supplies. Only administrators change anything else.
+What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. In a stash they also record deposits and withdrawals. For [supplies](#keep-supplies-in-a-stash), two provisional rules differ from that table. Nobody takes those of others without a permission, and everyone with a role in the stash can record what is left of them. Only administrators change anything else.
 
 ### Lend and borrow gear
 
