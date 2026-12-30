@@ -1,9 +1,16 @@
+import type { APIRequestContext } from "@playwright/test";
 import { alter, type App } from "./support/app.ts";
-import { addItem, addItemDirectly, expect, fact, itemEntry, openForm, signIn, test } from "./support/test.ts";
+import { addItem, addItemDirectly, expect, fact, itemEntry, openForm, openSplitForm, signIn, test } from "./support/test.ts";
 
 /** Makes every confirmed sighting so far one of 5 March 2026. */
 function backdateSightings(app: App) {
   alter(app, "d1/miniflare-D1DatabaseObject", "UPDATE items SET last_checked_at = unixepoch('2026-03-05 12:00') WHERE last_checked_at NOT NULL");
+}
+
+/** Everything that the page of the item says about it. */
+async function shownFacts(owner: APIRequestContext, item: string) {
+  const page = await (await owner.get(item)).text();
+  return Object.fromEntries([...page.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map(([, name, value]) => [name, value]));
 }
 
 test("an item shows six separate facts, each unknown until Ada records it", async ({ page }) => {
@@ -83,13 +90,27 @@ test("marking a drill broken makes it unavailable and changes no other fact", as
   const drill = await addItemDirectly(ada, known);
   await ada.post(`${drill}/sighting`);
   backdateSightings(app);
-  const facts = async () =>
-    Object.fromEntries([...(await (await ada.get(drill)).text()).matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map(([, name, value]) => [name, value]));
-  const before = await facts();
+  const before = await shownFacts(ada, drill);
   expect(before).toMatchObject({ Owner: "Ada", "Last recorded holder": "Ada", Location: "Example shed", Condition: "Good", Availability: "Available" });
   expect(before["Last checked"]).toContain("2026-03-05");
 
   await ada.post(drill, { form: { ...(await openForm(ada, drill)), ...itemEntry({ ...known, condition: "broken" }) } });
 
-  expect(await facts()).toEqual({ ...before, Condition: "Broken", Availability: "Unavailable" });
+  expect(await shownFacts(ada, drill)).toEqual({ ...before, Condition: "Broken", Availability: "Unavailable" });
+});
+
+test("splitting changes the last checked date, holder and location of neither part", async ({ ada, app }) => {
+  const known = { name: "Example rope", count: "3", weight: "3600", condition: "good", holder: "owner", location: "Example shed" };
+  const ropes = await addItemDirectly(ada, known);
+  await ada.post(`${ropes}/sighting`);
+  backdateSightings(app);
+  const before = await shownFacts(ada, ropes);
+  expect(before).toMatchObject({ "Last recorded holder": "Ada", Location: "Example shed", Availability: "Available" });
+  expect(before["Last checked"]).toContain("2026-03-05");
+
+  const split = await ada.post(`${ropes}/split`, { form: await openSplitForm(ada, ropes) });
+
+  const worn = new URL(split.url()).pathname;
+  expect(await shownFacts(ada, ropes)).toEqual({ ...before, Count: "2", Weight: "3600 g each, 7200 g together" });
+  expect(await shownFacts(ada, worn)).toEqual({ ...before, Condition: "Worn", Count: "1", Weight: "3600 g" });
 });

@@ -1,4 +1,3 @@
-import type { APIRequestContext } from "@playwright/test";
 import {
   addItem,
   addItemDirectly,
@@ -9,6 +8,7 @@ import {
   hiddenFields,
   itemEntry,
   openForm,
+  openSplitForm,
   redPhoto,
   signIn,
   test,
@@ -67,11 +67,6 @@ test("marking one of two good 60 m ropes worn beside a 40 m rope leaves three en
   await expect(page.getByText("9600 g known, 0 weights missing")).toBeVisible();
   await expect(page.locator("img")).toHaveCount(2);
 });
-
-/** The hidden fields of the item's split form, with an entry that splits off one worn piece. */
-async function openSplitForm(owner: APIRequestContext, item: string) {
-  return { ...(await openForm(owner, item)), pieces: "1", distinction: "", condition: "worn" };
-}
 
 test("sending one split form twice splits once", async ({ ada }) => {
   const sling = await addItemDirectly(ada, { name: "Example sling", count: "3", weight: "50" });

@@ -1,4 +1,4 @@
-import { addItem, addItemDirectly, addKitDirectly, expect, itemEntry, openForm, redPhoto, signIn, test } from "./support/test.ts";
+import { addItem, addItemDirectly, addKitDirectly, expect, itemEntry, openForm, openSplitForm, redPhoto, signIn, test } from "./support/test.ts";
 
 test("Ada's only stove is in two kits and counts once in her inventory", async ({ page }) => {
   await signIn(page, "Ada");
@@ -57,7 +57,7 @@ test("a kit follows its items through edits and splits", async ({ ada }) => {
   const ropes = await addItemDirectly(ada, { name: "Example rope", count: "2", weight: "3600" });
   const kit = await addKitDirectly(ada, "Example kit", [ropes]);
 
-  await ada.post(`${ropes}/split`, { form: { ...(await openForm(ada, ropes)), pieces: "1", distinction: "", condition: "worn" } });
+  await ada.post(`${ropes}/split`, { form: await openSplitForm(ada, ropes) });
   await ada.post(ropes, { form: { ...(await openForm(ada, ropes)), ...itemEntry({ name: "Example long rope", weight: "3600" }) } });
 
   const page = await (await ada.get(kit)).text();
@@ -71,7 +71,7 @@ test("a kit form opened before a split or another change saves nothing and shows
   const kit = await addKitDirectly(ada, "Example kit", [ropes]);
   await signIn(page, "Ada");
   await page.goto(kit);
-  await ada.post(`${ropes}/split`, { form: { ...(await openForm(ada, ropes)), pieces: "1", distinction: "", condition: "worn" } });
+  await ada.post(`${ropes}/split`, { form: await openSplitForm(ada, ropes) });
 
   await page.getByLabel("Name").fill("Example caving kit");
   await page.getByRole("button", { name: "Save changes" }).click();

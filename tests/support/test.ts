@@ -116,6 +116,11 @@ export async function openForm(owner: APIRequestContext, path: string) {
   return hiddenFields(await (await owner.get(path)).text());
 }
 
+/** The hidden fields of the item's split form, with an entry that splits off one worn piece. */
+export async function openSplitForm(owner: APIRequestContext, item: string) {
+  return { ...(await openForm(owner, item)), pieces: "1", distinction: "", condition: "worn" };
+}
+
 export function hiddenFields(page: string): Record<string, string> {
   return Object.fromEntries([...page.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(([, name, value]) => [name, value]));
 }

@@ -64,15 +64,24 @@ test("when Bo signs in without Ada signing out, nothing of Ada's is left in the 
 });
 
 for (const leave of ["Ada signs out", "Bo signs in"]) {
-  test(`when ${leave} in one tab, the other tabs stop showing Ada's items`, async ({ page, context }) => {
+  test(`when ${leave} in one tab, the other tabs stop showing Ada's items and kits`, async ({ page, context }) => {
     await openAdasLamp(page);
-    const other = await context.newPage();
-    await other.goto("/");
-    await expect(other.getByText("Example lamp")).toBeVisible();
-    await expect(other.locator("img")).toHaveCount(1);
-    const photo = await context.newPage();
-    await photo.goto(`${page.url()}/photo`);
-    await expect(photo.locator("img")).toHaveCount(1);
+    const lamp = page.url();
+    await page.goto("/kits/new");
+    await page.getByLabel("Name").fill("Example kit");
+    await page.getByRole("checkbox", { name: "Example lamp" }).check();
+    await page.getByRole("button", { name: "Make kit" }).click();
+    await expect(page.getByRole("heading", { name: "Example kit" })).toBeVisible();
+    const open = async (path: string, shown: string) => {
+      const tab = await context.newPage();
+      await tab.goto(path);
+      await expect(tab.getByText(shown).first()).toBeVisible();
+      return tab;
+    };
+    const other = await open("/", "Example lamp");
+    const photo = await open(`${lamp}/photo`, "Example lamp");
+    for (const tab of [other, photo]) await expect(tab.locator("img")).toHaveCount(1);
+    const kits = [await open("/kits", "Example kit"), await open("/kits/new", "Example lamp"), await open(page.url(), "Example kit")];
 
     if (leave === "Bo signs in") {
       await page.goto("/auth/sign-in");
@@ -84,8 +93,8 @@ for (const leave of ["Ada signs out", "Bo signs in"]) {
       await expect(other.getByRole("link", { name: "Sign in with Google" })).toBeVisible();
     }
 
-    for (const tab of [other, photo]) {
-      await expect(tab.locator("body")).not.toContainText(/Ada|Example lamp/);
+    for (const tab of [other, photo, ...kits]) {
+      await expect(tab.locator("body")).not.toContainText(/Ada|Example/);
       await expect(tab.locator("img")).toHaveCount(0);
     }
   });

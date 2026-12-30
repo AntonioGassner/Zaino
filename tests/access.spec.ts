@@ -1,6 +1,18 @@
 import type { APIResponse } from "@playwright/test";
 import { exampleSettings, flaws } from "./support/provider.ts";
-import { addItemDirectly, addKitDirectly, bluePhoto, expect, itemEntry, openAddForm, openForm, redPhoto, signInDirectly, test } from "./support/test.ts";
+import {
+  addItemDirectly,
+  addKitDirectly,
+  bluePhoto,
+  expect,
+  itemEntry,
+  openAddForm,
+  openForm,
+  openSplitForm,
+  redPhoto,
+  signInDirectly,
+  test,
+} from "./support/test.ts";
 
 /** A refusal must not repeat the callback's code and state, the app's secret or whose identity it was. */
 async function expectBareRefusal(refusal: APIResponse) {
@@ -91,7 +103,7 @@ test("Bo and a signed-out visitor cannot use Ada's kits, split her count or conf
   const sling = await addItemDirectly(ada, { name: "Example sling", count: "3", weight: "50", location: "Example shed" });
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
   const kit = await addKitDirectly(ada, "Example kit", [sling]);
-  const split = { ...(await openForm(ada, sling)), pieces: "1", distinction: "", condition: "worn" };
+  const split = await openSplitForm(ada, sling);
   const newKit = { ...(await openForm(ada, "/kits/new")), name: "Taken" };
   const change = { ...(await openForm(ada, kit)), name: "Taken", "items[]": lamp.replace("/items/", "") };
   // The forms carry new identifiers each time they are opened.
@@ -228,9 +240,10 @@ test("an item with a missing or impossible entry is not saved", async ({ ada }) 
     const { [field]: _, ...rest } = itemEntry() as Record<string, string>;
     return rest;
   });
-  for (const form of [...mistakes.map(itemEntry), ...incomplete]) {
-    expect((await ada.post(lamp, { form })).status()).toBe(400);
-    expect((await ada.post("/items", { form: { ...(await openAddForm(ada)), ...form } })).status()).toBe(400);
+  const opened = { ...(await openAddForm(ada)), ...(await openForm(ada, lamp)) };
+  for (const mistake of [...mistakes.map(itemEntry), ...incomplete]) {
+    const form = { ...opened, ...mistake };
+    for (const path of [lamp, "/items"]) expect((await ada.post(path, { form })).status()).toBe(400);
   }
 
   expect(await (await ada.get("/")).text()).toContain("100 g known, 0 weights missing");
