@@ -544,9 +544,14 @@ test("the backup file alone shows nothing, and only the unlock key opens it", as
     expect(refused.status).toBe(1);
     expect(refused.output).toContain(reason);
   }
-  const unlocking = makeKeys(join(files.directory, "third.key"), files.unlockKey);
-  expect(unlocking.status).toBe(1);
-  expect(existsSync(join(files.directory, "third.key"))).toBe(false);
+  const third = join(files.directory, "third.key");
+  for (const [save, unlock] of [[third, files.unlockKey], [files.saveKey, third]]) {
+    const refused = makeKeys(save, unlock);
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain("file already exists");
+    expect(existsSync(third), "half of a pair").toBe(false);
+  }
+  expect(readFileSync(files.saveKey).equals(saveKey)).toBe(true);
   expect(readFileSync(files.unlockKey).equals(unlockKey)).toBe(true);
   const restored = runScript("backup:restore", copy.path, files.unlockKey, files.backup);
   expect(restored.status, restored.output).toBe(0);

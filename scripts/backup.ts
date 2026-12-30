@@ -1,6 +1,6 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { createPrivateKey, createPublicKey, type KeyObject } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { getPlatformProxy } from "wrangler";
@@ -139,7 +139,12 @@ async function run() {
     const { saveKey, unlockKey } = createKeys();
     // The unlock key comes first, so that nobody can save with a key whose other half was never written.
     writeFileSync(second, unlockKey, { flag: "wx", mode: 0o600 });
-    writeFileSync(first, saveKey, { flag: "wx", mode: 0o600 });
+    try {
+      writeFileSync(first, saveKey, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      rmSync(second); // Beside an older save key it would look like the one that opens its backups.
+      throw error;
+    }
     return `Whoever has ${first} can save backups. Only ${second} opens and restores them, so keep it apart. Nobody can replace it.`;
   }
   if (command === "save") {
