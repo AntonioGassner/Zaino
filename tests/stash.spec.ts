@@ -224,6 +224,7 @@ test("what Cy checks and marks worn in the stash is only what is there, not the 
   await ada.post(`${slings}/sighting`, { form: await openForm(ada, slings) });
   alter(app, "d1/miniflare-D1DatabaseObject", "UPDATE items SET last_checked_at = unixepoch('2026-04-07 12:00') WHERE last_checked_at NOT NULL");
   expect(await (await cy.get(deposit)).text()).not.toContain("2026-04-07");
+  alter(app, "d1/miniflare-D1DatabaseObject", "UPDATE deposits SET last_checked_at = unixepoch('2026-03-20 12:00') WHERE last_checked_at NOT NULL");
 
   const change = { ...(await openForm(cy, deposit)), condition: "worn" };
   const answers = [await cy.post(`${deposit}/condition`, { form: change }), await cy.post(`${deposit}/condition`, { form: change })];
@@ -233,7 +234,9 @@ test("what Cy checks and marks worn in the stash is only what is there, not the 
 
   const stored = await (await cy.get(worn)).text();
   expect(stored).toMatch(/Left by<\/dt><dd>Ada<.*Recorded by<\/dt><dd>Cy<.*5 March 2026.*Condition<\/dt><dd>Worn<.*Count<\/dt><dd>2</s);
-  expect(stored).not.toContain("No sighting confirmed");
+  const checked = /Last checked<\/dt><dd><time datetime="2026-03-20/;
+  expect(stored).toMatch(checked);
+  expect(await (await ada.get(worn.replace("deposits", "items"))).text()).toMatch(checked);
   expect(await (await cy.get(`${worn}/photo`)).body()).toEqual(redPhoto.buffer);
   expect((await (await cy.get(stash)).text()).match(/<li>/g)).toHaveLength(1);
   const home = await (await ada.get(slings)).text();

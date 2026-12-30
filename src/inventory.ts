@@ -422,11 +422,12 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
  * new identifier is taken or the item has changed since the form was opened, so a form that is sent twice splits once.
  *
  * With `depositId` the pieces are all those of that deposit instead of some on hand. They stay in the stash, as a deposit
- * with the new identifier and the same facts.
+ * with the new identifier and the same facts. The new item then has the last checked date of the deposit.
  */
 export async function splitItem(env: Env, owner: Pick<Space, "id">, id: string, entry: SplitEntry, depositId?: string) {
   const photo = await openPhoto(env, () => findItem(env.DB, owner, id));
   await savePhoto(env, photo && (await photo.arrayBuffer()), async (photoKey) => {
+    const lastChecked = depositId ? "(SELECT deposits.last_checked_at FROM deposits WHERE deposits.id = ?7)" : "last_checked_at";
     const isThere = depositId
       ? "EXISTS (SELECT 1 FROM deposits WHERE id = ?6 AND item_id = items.id AND deposits.count = ?1)"
       : `count - ${awayPieces} >= ?1`;
@@ -440,9 +441,9 @@ export async function splitItem(env: Env, owner: Pick<Space, "id">, id: string, 
       env.DB.prepare(
         `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, holder_id, location,
            last_checked_at, photo_key)
-         SELECT ?, owner_id, name, ?, weight_grams, ?, ?, holder_id, location, last_checked_at, ?
-         FROM items WHERE id = ? AND changes() = 1`,
-      ).bind(entry.newId, entry.pieces, entry.distinction, entry.condition, photoKey, id),
+         SELECT ?1, owner_id, name, ?2, weight_grams, ?3, ?4, holder_id, location, ${lastChecked}, ?5
+         FROM items WHERE id = ?6 AND changes() = 1`,
+      ).bind(entry.newId, entry.pieces, entry.distinction, entry.condition, photoKey, id, ...(depositId ? [depositId] : [])),
       ...(depositId ? moveDeposit(env.DB, depositId, entry.newId) : []),
       env.DB.prepare(
         "INSERT INTO kit_items (kit_id, item_id) SELECT kit_id, ? FROM kit_items WHERE item_id = ? AND changes() = 1",
