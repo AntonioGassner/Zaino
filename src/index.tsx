@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
 import type { Env } from "./env";
-import { finishSignIn, SignInRefused, startSignIn } from "./identity";
+import { finishSignIn, ProviderUnusable, SignInRefused, startSignIn } from "./identity";
 import { addItem, editItem, findItem, isItemId, listItems, readItemDetails } from "./inventory";
 import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage } from "./pages";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
@@ -112,9 +112,10 @@ app.onError((error, c) => {
 
 app.notFound((c) => c.html(<MessagePage title="Not found" text="There is nothing here that you can see." />, 404));
 
-/** Error messages can quote what someone typed. Only the database's are known not to. */
+/** Error messages can quote what someone typed. Only the database's and ProviderUnusable's are known not to. */
 function describeFailure(error: Error) {
-  const cause = error.message.startsWith("D1_ERROR") ? error.message : error.name;
+  const isSafe = error instanceof ProviderUnusable || error.message.startsWith("D1_ERROR");
+  const cause = isSafe ? error.message : error.name;
   const frames = error.stack?.match(/^\s+at .*$/gm) ?? [];
   return [cause, ...frames].join("\n");
 }

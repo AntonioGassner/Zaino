@@ -22,7 +22,7 @@ export async function openSession(db: D1Database, { issuer, subject, name }: Ide
     db.prepare("DELETE FROM sessions WHERE expires_at <= unixepoch()"),
     db
       .prepare("INSERT INTO sessions (token_hash, person_id, expires_at) VALUES (?, ?, unixepoch() + ?)")
-      .bind(await hash(token), person!.id, sessionSeconds),
+      .bind(await hash(token), person!.id, sessionSeconds), // The upsert always returns a row.
   ]);
   return token;
 }

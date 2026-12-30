@@ -14,6 +14,9 @@ export class SignInRefused extends Error {
   }
 }
 
+/** The identity provider cannot be reached, or not with these settings. The message is safe to log. */
+export class ProviderUnusable extends Error {}
+
 /** Where to send someone to identify themselves, and what their browser must keep until they return to `callback`. */
 export async function startSignIn(env: Env, callback: URL) {
   const provider = await identityProvider(env, callback);
@@ -38,15 +41,19 @@ export async function finishSignIn(env: Env, callback: URL, pending = ""): Promi
   const [state, nonce, codeVerifier] = pending.split(".");
   if (!codeVerifier) throw new SignInRefused("this browser has no sign-in in progress");
   const provider = await identityProvider(env, callback);
-  const tokens = await refuseOnFailure(
-    oidc.authorizationCodeGrant(provider, callback, {
+  const tokens = await oidc
+    .authorizationCodeGrant(provider, callback, {
       expectedState: state,
       expectedNonce: nonce,
       pkceCodeVerifier: codeVerifier,
       idTokenExpected: true,
-    }),
-  );
-  const { iss, sub, name } = tokens.claims()!;
+    })
+    .catch((error: unknown) => {
+      // The message can quote tokens and personal details, so only the code goes further. A lost connection has none.
+      if (error instanceof Error && "code" in error && typeof error.code === "string") throw new SignInRefused(error.code);
+      throw error;
+    });
+  const { iss, sub, name } = tokens.claims()!; // idTokenExpected guarantees claims.
   return { issuer: iss, subject: sub, name: typeof name === "string" && name ? name : "Unnamed person" };
 }
 
@@ -56,24 +63,17 @@ async function identityProvider(env: Env, callback: URL) {
   if (isFixture && !(env.FIXTURE_SIGN_IN === "on" && isThisComputer(callback))) {
     throw new SignInRefused("fixture sign-in is off");
   }
-  return refuseOnFailure(
-    oidc.discovery(issuer, env.OIDC_CLIENT_ID, env.OIDC_CLIENT_SECRET, undefined, {
+  return oidc
+    .discovery(issuer, env.OIDC_CLIENT_ID, env.OIDC_CLIENT_SECRET, undefined, {
       // Non-repudiation checks verify the ID token's signature, which the library otherwise leaves to TLS.
       execute: [...(isFixture ? [oidc.allowInsecureRequests] : []), oidc.enableNonRepudiationChecks],
-    }),
-  );
+    })
+    .catch((error: Error) => {
+      // Nobody has identified themselves yet, so there is nothing private to quote.
+      throw new ProviderUnusable(`Cannot use the identity provider: ${error.message} (${error.cause ?? "no other cause"})`);
+    });
 }
 
 function isThisComputer({ hostname }: URL) {
   return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
-}
-
-/** Provider errors can quote tokens and personal details, so only their code or type goes further. */
-async function refuseOnFailure<T>(step: Promise<T>) {
-  try {
-    return await step;
-  } catch (error) {
-    const { code, name } = error as Error & { code?: unknown };
-    throw new SignInRefused(typeof code === "string" ? code : name);
-  }
 }

@@ -49,3 +49,23 @@ test("an unexpected failure is logged by cause and hides everything else", async
   await expect.poll(app.log).toContain("D1_ERROR: no such table");
   expect(app.log()).not.toContain(new URL(failure.url()).searchParams.get("code"));
 });
+
+for (const [problem, changes, cause] of [
+  ["is not running", { OIDC_ISSUER: "http://localhost:1" }, "Cannot use the identity provider"],
+  ["has no client ID", { OIDC_CLIENT_ID: undefined }, '"clientId" must be'],
+] as const) {
+  test(`a provider that ${problem} is reported as a failure with its cause, not as a refused identity`, async ({
+    provider,
+    request,
+  }) => {
+    using state = temporaryState();
+    await using app = await startApp(state.path, provider, changes);
+
+    const failure = await request.get(`${app.url}/auth/sign-in`);
+
+    expect(failure.status()).toBe(500);
+    expect(await failure.text()).not.toMatch(/identity provider|clientId/);
+    await expect.poll(app.log).toContain(cause);
+    expect(app.log()).not.toContain("Sign-in refused");
+  });
+}
