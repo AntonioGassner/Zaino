@@ -455,3 +455,32 @@ test("an item that two rows of the list have stood for is matched to neither unt
   expect(again).toMatch(new RegExp(`Matching \\(2\\).*Row 3.*href="/items/${rope}".*Uncertain \\(0\\)`, "s"));
   expect((await (await ada.get("/")).text()).match(/<li>/g)).toHaveLength(2);
 });
+
+test("a refused import keeps what was chosen, unless the preview has changed", async ({ page, ada }) => {
+  const slings = await addItemDirectly(ada, { name: "Example sling", count: "6", weight: "90" });
+  await lendDirectly(ada, slings, { name: "Fay" }, "3");
+  await addItemDirectly(ada, { name: "Example rope", distinction: "60 m" });
+  await signIn(page, "Ada");
+  const preview = await upload(ada, "", "name,count,weight_grams\nExample sling,2,100\nExample rope,,\n");
+  await page.goto(new URL(preview.url()).pathname);
+  const [count, weight] = [page.getByRole("checkbox", { name: "Replace the count" }), page.getByRole("checkbox", { name: "Replace the weight" })];
+  const rope = page.getByLabel("What to do with row 3").locator("option:checked");
+  const apply = () => page.getByRole("button", { name: "Import", exact: true }).click();
+  await count.check();
+  await weight.check();
+  await page.getByLabel("What to do with row 3").selectOption({ index: 1 });
+
+  await apply();
+  await expect(page.getByRole("alert")).toContainText("Row 2: 3 pieces are lent or in a stash");
+  await expect(count).toBeChecked();
+  await expect(weight).toBeChecked();
+  await expect(rope).toContainText("It is Example rope, 60 m");
+
+  // Nobody has seen yet that this weight would be replaced.
+  await ada.post(slings, { form: { ...(await openForm(ada, slings)), ...itemEntry({ name: "Example sling", count: "6", weight: "95" }) } });
+  await count.uncheck();
+  await apply();
+  await expect(page.getByRole("alert")).toContainText("the inventory changed after the preview");
+  await expect(page.getByRole("checkbox", { name: "Replace the weight 95 g with 100 g" })).not.toBeChecked();
+  await expect(rope).toHaveText("Leave it out for now");
+});

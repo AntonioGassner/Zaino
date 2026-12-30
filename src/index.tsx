@@ -27,7 +27,7 @@ import {
 } from "./deposits";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
-import { addImport, applyImport, cancelImport, decide, importGone, openImport, readChoices, readListFile } from "./imports";
+import { addImport, applyImport, cancelImport, decide, importGone, openImport, readChoices, readListFile, type Choices } from "./imports";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
 import {
   addItem,
@@ -431,7 +431,7 @@ app.post("/imports/:id", async (c) => {
   if (!plan) return showImport(c);
   const decided = decide(plan, choices);
   const refusal = "problem" in decided ? decided : await applyImport(c.env.DB, plan, decided.decisions);
-  return refusal ? showImport(c, refusal.problem) : c.redirect(pathOf(plan.space) || "/", 303);
+  return refusal ? showImport(c, choices, refusal.problem) : c.redirect(pathOf(plan.space) || "/", 303);
 });
 
 app.post("/imports/:id/cancel", async (c) => {
@@ -766,12 +766,12 @@ async function showLoan(c: Context<App>, status: 200 | 400 | 403 | 409 = 200, pr
   return c.html(<LoanPage person={c.var.person} loan={loan} typed={typed} problem={problem} />, status);
 }
 
-/** Shows what the import in the path would do now. */
-async function showImport(c: Context<App>, problem?: string) {
+/** Shows what the import in the path would do now, with the choices made so far. */
+async function showImport(c: Context<App>, choices?: Choices, problem?: string) {
   const { person } = c.var;
   const plan = await openImport(c.env.DB, person, c.req.param("id")!);
   if (!plan) return c.html(<MessagePage title="Nothing to import" text={importGone} />, 404);
-  return c.html(<ImportPage person={person} plan={plan} problem={problem} />, problem ? 409 : 200);
+  return c.html(<ImportPage person={person} plan={plan} choices={choices} problem={problem} />, problem ? 409 : 200);
 }
 
 /** Answers with the photo of what `find` finds, which `page` shows. */

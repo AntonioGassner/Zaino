@@ -2,7 +2,7 @@ import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import type { Agent } from "./agents";
 import { latestDay, noPermission, type DepositableGear, type DepositPermission, type StoredGear } from "./deposits";
-import { columns, mostRows, type Decision, type Detail, type Difference, type ListedRow, type OpenImport, type PlannedRow } from "./imports";
+import { columns, mostRows, type Choices, type Decision, type Detail, type Difference, type ListedRow, type OpenImport, type PlannedRow } from "./imports";
 import {
   availability,
   conditions,
@@ -959,8 +959,11 @@ export function NewImportPage({ person, owner, problem }: { person: Person; owne
 
 const inventoryName = (owner: Space) => (owner.kind === "personal" ? "your own inventory" : owner.name);
 
-export function ImportPage({ person, plan, problem }: { person: Person; plan: OpenImport; problem?: string }) {
+/** `choices` are those made so far. They say nothing about another version of the preview. */
+export function ImportPage(props: { person: Person; plan: OpenImport; choices?: Choices; problem?: string }) {
+  const { person, plan, choices, problem } = props;
   const { id, space, rows, leftOut, version } = plan;
+  const { resolve, replace } = choices?.version === version ? choices : { resolve: [], replace: [] };
   const inGroup = <Group extends PlannedRow["group"]>(group: Group) =>
     rows.filter((row): row is PlannedRow & { group: Group } => row.group === group);
   const [added, matching, uncertain] = [inGroup("new"), inGroup("matching"), inGroup("uncertain")];
@@ -984,7 +987,12 @@ export function ImportPage({ person, plan, problem }: { person: Person; plan: Op
               </a>
               {differences.map((difference) => (
                 <label class="check">
-                  <input type="checkbox" name="replace[]" value={`${listed.row} ${difference.detail}`} />
+                  <input
+                    type="checkbox"
+                    name="replace[]"
+                    value={`${listed.row} ${difference.detail}`}
+                    checked={replace.some(({ row, detail }) => row === listed.row && detail === difference.detail)}
+                  />
                   {replacement(difference)}
                 </label>
               ))}
@@ -992,26 +1000,33 @@ export function ImportPage({ person, plan, problem }: { person: Person; plan: Op
           )}
         </ImportGroup>
         <ImportGroup name="Uncertain" rows={uncertain} about="Zaino cannot tell what these are. It leaves them out until you decide.">
-          {({ listed, reason, candidates }) => (
-            <>
-              <p>{reason}</p>
-              {candidates.map((item) => (
-                <a href={`/items/${item.id}`}>
-                  <ItemSummary item={item} />
-                </a>
-              ))}
-              <label>
-                What to do with row {listed.row}
-                <select name="resolve[]">
-                  <option value="">Leave it out for now</option>
-                  {candidates.map((item) => (
-                    <option value={`${listed.row} ${item.id}`}>It is {itemName(item)}</option>
-                  ))}
-                  <option value={`${listed.row} new`}>Add it as a new item</option>
-                </select>
-              </label>
-            </>
-          )}
+          {({ listed, reason, candidates }) => {
+            const chosen = resolve.find(({ row }) => row === listed.row)?.item;
+            return (
+              <>
+                <p>{reason}</p>
+                {candidates.map((item) => (
+                  <a href={`/items/${item.id}`}>
+                    <ItemSummary item={item} />
+                  </a>
+                ))}
+                <label>
+                  What to do with row {listed.row}
+                  <select name="resolve[]">
+                    <option value="">Leave it out for now</option>
+                    {candidates.map((item) => (
+                      <option value={`${listed.row} ${item.id}`} selected={item.id === chosen}>
+                        It is {itemName(item)}
+                      </option>
+                    ))}
+                    <option value={`${listed.row} new`} selected={chosen === null}>
+                      Add it as a new item
+                    </option>
+                  </select>
+                </label>
+              </>
+            );
+          }}
         </ImportGroup>
         <button>Import</button>
       </form>

@@ -376,5 +376,5 @@ export async function applyImport(db: D1Database, { id, space, state }: OpenImpo
   return update.meta.changes > 0 ? null : { problem: importChanged };
 }
 
-const importChanged = "Nothing was imported, because the inventory changed after the preview. Look at the preview again.";
+const importChanged = "Nothing was imported, because the inventory changed after the preview. Look at the preview again and choose again.";
 export const importGone = "This import is no longer open. It was applied or cancelled, is older than a day, or you may not make it any more.";
