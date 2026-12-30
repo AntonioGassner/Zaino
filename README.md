@@ -41,7 +41,7 @@ Open an item and press **Lend** to record who takes how many of its pieces. Name
 
 **Borrowed gear** lists what you have and others own. There you record that you returned it or handed it over, and gear that you borrowed from someone without an account. Nobody has to confirm any of this. If the loan has changed since you opened the page, Zaino saves nothing and keeps the recorded holder.
 
-Borrowing opens nothing else of the owner's. Whoever holds an association's gear without access to the association can see and return it, but not hand it over. This and accepting records without a confirmation are provisional.
+Borrowing opens nothing else of the owner's. Someone who loses access to an association can still see and return its gear that they have, but not hand it over. This and accepting records without a confirmation are provisional.
 
 ### Connect an agent
 

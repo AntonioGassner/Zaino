@@ -10,7 +10,7 @@ export interface BorrowedGear
   ownerId: string | null;
   /** The name of the owner. */
   owner: string;
-  /** Not 0 when it belongs to an association that the holder has no access to. The holder can then only return it. */
+  /** Not 0 when it belongs to an association that the holder has lost access to. The holder can then only return it. */
   isReturnOnly: number;
 }
 
@@ -20,8 +20,8 @@ type Recipient = { id: string; name: null } | { id: null; name: string };
 const borrowedGear = `SELECT loans.id, loans.count, lent_at AS lentAt, loans.last_change AS lastChange, coalesce(gear, items.name) AS name,
     weight_grams AS weightGrams, distinction, condition, photo_key AS photoKey, owner_id AS ownerId,
     coalesce(owner_name, spaces.name, people.name) AS owner,
-    coalesce(kind = 'association', 0) AND NOT EXISTS (SELECT 1 FROM access WHERE space_id = owner_id AND person_id = loans.holder_id)
-      AS isReturnOnly
+    EXISTS (SELECT 1 FROM former_access WHERE space_id = owner_id AND person_id = loans.holder_id)
+      AND NOT EXISTS (SELECT 1 FROM access WHERE space_id = owner_id AND person_id = loans.holder_id) AS isReturnOnly
   FROM loans LEFT JOIN items ON items.id = item_id
   LEFT JOIN spaces ON spaces.id = items.owner_id LEFT JOIN people ON people.id = items.owner_id
   WHERE returned_at IS NULL AND loans.holder_id = ?`;
@@ -143,7 +143,7 @@ export async function lend(
 export const unresolved = "If the holder is wrong, settle it with each other first, because Zaino cannot tell who is right.";
 
 /** Provisional: whether someone who lost access may still hand the gear over is not decided. */
-export const onlyReturn = ({ owner }: BorrowedGear) => `You have no access to ${owner}, so you can only return its gear.`;
+export const onlyReturn = ({ owner }: BorrowedGear) => `You no longer have access to ${owner}, so you can only return its gear.`;
 
 /**
  * Records that the holder gave the gear to someone, who is then responsible for it. Returns false and changes nothing for

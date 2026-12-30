@@ -145,12 +145,14 @@ export async function grantAccess(db: D1Database, space: Space, { id, role }: Om
   return granted.meta.changes > 0;
 }
 
-/** Ends the person's access, unless the space would lose its last administrator. */
+/** Ends the person's access and remembers that they had it, unless the space would lose its last administrator. */
 export async function revokeAccess(db: D1Database, space: Space, personId: string) {
+  const revocable = `access WHERE space_id = ? AND person_id = ? AND (role <> 'administrator' OR ${anotherAdministrator})`;
   await db.batch([
     db
-      .prepare(`DELETE FROM access WHERE space_id = ? AND person_id = ? AND (role <> 'administrator' OR ${anotherAdministrator})`)
+      .prepare(`INSERT INTO former_access (person_id, space_id) SELECT person_id, space_id FROM ${revocable} ON CONFLICT DO NOTHING`)
       .bind(space.id, personId),
+    db.prepare(`DELETE FROM ${revocable}`).bind(space.id, personId),
     endRequests(db, space, personId),
   ]);
 }

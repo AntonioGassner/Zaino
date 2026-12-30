@@ -276,7 +276,23 @@ test("months later the club still lists its sack under Dia, who sees it only as 
   expect([await recordsOf(ada, Object.keys(before[0])), await recordsOf(dia, Object.keys(before[1]))]).toEqual(before);
 });
 
-test("without access to the club, Cy can still see and return its rope, and do nothing else with it", async ({ page, app, ada, cy, dia }) => {
+test("Dia, who never had access to the club, hands its sack to Bo, who sees nothing else of the club", async ({ app, ada, bo, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", ada);
+  const sack = await addItemDirectly(ada, { name: "Example sack" }, undefined, club);
+  const loan = await lendDirectly(ada, sack, { person: await personalCode(dia) });
+  // There is no access to take from Dia, so this does not make Dia a former member.
+  await ada.post(`${club}/access/revoke`, { form: { person: await personalCode(dia) } });
+
+  const handover = { ...(await openForm(dia, loan)), person: await personalCode(bo), name: "" };
+  expect((await dia.post(`${loan}/handover`, { form: handover })).status()).toBe(200);
+
+  expect(await (await ada.get(sack)).text()).toContain("<dt>Last recorded holder</dt><dd>Bo</dd>");
+  expect((await dia.get(loan)).status()).toBe(404);
+  expect(await (await bo.get(loan)).text()).toMatch(/Owner<\/dt><dd>Example Club<.*holder<\/dt><dd>Bo</s);
+  for (const path of [club, `${club}/lent`, sack]) expect((await bo.get(path)).status(), path).toBe(404);
+});
+
+test("after losing access to the club, Cy can still see and return its rope, and do nothing else with it", async ({ page, app, ada, cy, dia }) => {
   const club = await addSpace(app, "association", "Example Club", dia);
   await giveAccess(dia, club, cy);
   const rope = await addItemDirectly(dia, { name: "Example rope", count: "3", location: "Example shed" }, redPhoto, club);
@@ -306,8 +322,11 @@ test("without access to the club, Cy can still see and return its rope, and do n
   }
   const handover = await cy.post(`${loan}/handover`, { form: memberForm });
   expect(handover.status()).toBe(403);
-  expect(await handover.text()).toContain("You have no access to Example Club, so you can only return its gear.");
+  expect(await handover.text()).toContain("You no longer have access to Example Club, so you can only return its gear.");
   expect([await recordsOf(dia, Object.keys(before[0])), await recordsOf(cy, [loan])]).toEqual(before);
+  await giveAccess(dia, club, cy);
+  expect(await (await cy.get(loan)).text()).toContain("Hand over");
+  await dia.post(`${club}/access/revoke`, { form: { person: await personalCode(cy) } });
 
   await page.getByRole("button", { name: "Record its return" }).click();
   await expect(page.getByText("You have not borrowed anything")).toBeVisible();

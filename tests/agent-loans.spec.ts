@@ -145,7 +145,7 @@ test("the club's agents see who has its gear, and a holder's agent keeps only th
   const holders = [{ holder: "Cy", gear: [{ name: "Example rope" }] }, { holder: "Dia", gear: [{ name: "Example sack" }] }];
   for (const agent of [adas, cys]) expect(await use(agent, "list_lent", { space })).toMatchObject(holders);
   const [diasLoan] = await use(dias, "list_borrowed");
-  expect(diasLoan).toMatchObject({ owner: "Example Club", name: "Example sack", canHandOver: false });
+  expect(diasLoan).toMatchObject({ owner: "Example Club", name: "Example sack", canHandOver: true });
 
   const before = await recordsOf(ada, [club, `${club}/lent`, sack, rope]);
   for (const agent of [bos, dias]) expect(await refusal(agent, "list_lent", { space })).toBe(nothing);
@@ -171,6 +171,11 @@ test("the club's agents see who has its gear, and a holder's agent keeps only th
   expect(await refusal(cys, "read_borrowed_photo", { loan })).toBe(nothing);
   expect((await cy.get(`/loans/${loan}`)).status()).toBe(404);
   expect(await use(adas, "list_lent", { space })).toMatchObject([{ holder: "Dia" }]);
-  await use(adas, "return_loan", { loan: diasLoan.id, version: "" });
+  await use(dias, "hand_over", { loan: diasLoan.id, version: "", person: await personalCode(bo) });
   expect(await use(dias, "list_borrowed")).toEqual([]);
+  const [bosLoan] = await use(bos, "list_borrowed");
+  expect(bosLoan).toMatchObject({ id: diasLoan.id, owner: "Example Club", name: "Example sack" });
+  expect(await refusal(bos, "list_items", { space })).toBe(nothing);
+  await use(adas, "return_loan", { loan: diasLoan.id, version: bosLoan.version });
+  expect(await use(bos, "list_borrowed")).toEqual([]);
 });
