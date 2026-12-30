@@ -243,7 +243,7 @@ export function readText(field: unknown) {
 }
 
 /** People write the same text in different ways. Pages show any space between words as one. */
-export const plain = (text: string | null) => (text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+export const plain = (text: string | null) => (text ?? "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 
 /** null unless the field is a number of pieces that an item can have. */
 export const readPieces = (field: unknown) => readWholeNumber(field, highestCount);

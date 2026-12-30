@@ -497,3 +497,10 @@ test("the items that an uncertain row may be can be told apart by their facts", 
     "It is Example rope, 60 m · Good · Example shed · 3600 g",
   ]);
 });
+
+test("small differences in spelling do not make gear that is already here new", async ({ ada }) => {
+  await addItemDirectly(ada, { name: "Example rope", distinction: "60 m" });
+  await addItemDirectly(ada, { name: "Example caff\u00e8" });
+  const shown = await (await upload(ada, "", "name\nExample rope 60m\nExample caffe\u0300\n")).text();
+  expect(shown).toMatch(/New \(0\).*Matching \(1\).*Row 3.*Uncertain \(1\).*Row 2.*It is Example rope, 60 m/s);
+});

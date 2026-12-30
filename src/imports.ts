@@ -247,9 +247,10 @@ function planRows(listed: ListedRow[], items: Item[], imported: Map<string, stri
   });
 }
 
+/** The words and numbers, so that "60m" and "60 m" are the same. */
 function wordsOf({ name, distinction }: Pick<ItemDetails, "name" | "distinction">) {
   const text = plain(`${name} ${distinction ?? ""}`);
-  return new Set(text.match(/[\p{L}\p{N}]+/gu) ?? [text]);
+  return new Set(text.match(/[\p{L}\p{M}]+|\p{N}+/gu) ?? [text]);
 }
 
 /** Leaves out what the list does not say, because that is no reason to forget what Zaino knows. */
