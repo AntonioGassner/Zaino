@@ -113,6 +113,6 @@ export async function startProvider(port = 0) {
 }
 
 if (import.meta.main) {
-  const { issuer } = await startProvider(Number(new URL(exampleSettings.OIDC_ISSUER!).port)) // The example sets it.;
+  const { issuer } = await startProvider(Number(new URL(exampleSettings.OIDC_ISSUER!).port)); // The example sets it.
   console.log(`Disposable identity provider for Ada and Bo: ${issuer}`);
 }
