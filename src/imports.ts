@@ -48,11 +48,14 @@ export async function readListFile(owner: Space, file: unknown): Promise<List | 
 /** The list in a CSV text, as `readListFile`. */
 export function readList(owner: Space, text: string): List | { problem: string } {
   if (text.length > longestList) return { problem: `The list has more than ${longestList} characters. Split it into several files.` };
-  const [titles, ...lines] = parseCsv(text) ?? [];
-  if (!titles) return { problem: unreadable };
+  const readings = [parseCsv(text, ","), parseCsv(text, ";")]; // Italian spreadsheets write semicolons.
+  const reading = readings.find((lines) => lines?.[0].map(plain).includes(columns.name));
+  if (!reading) {
+    return { problem: readings.includes(null) ? unreadable : "The first row has to hold the titles of the columns, and one of them has to be name." };
+  }
+  const [titles, ...lines] = reading;
   const names = titles.map(plain);
   const known: string[] = Object.values(columns);
-  if (!names.includes(columns.name)) return { problem: "The first row has to hold the titles of the columns, and one of them has to be name." };
   if (known.some((title) => names.indexOf(title) !== names.lastIndexOf(title))) return { problem: "The first row uses the same title twice." };
 
   const filled = lines.map((fields, index) => ({ fields, row: index + 2 })).filter(({ fields }) => fields.some((field) => field.trim()));
@@ -83,9 +86,8 @@ function readRow(owner: Space, row: number, field: (detail: Detail) => string): 
   return { row, name, count: isCounted ? count : null, weightGrams, distinction, condition, location };
 }
 
-/** The fields of each line, separated by commas or, as in Italian spreadsheets, by semicolons. null when the quotes are wrong. */
-function parseCsv(text: string) {
-  const separator = /^[^\r\n]*;/.test(text) ? ";" : ",";
+/** The fields of each line. null when the quotes are wrong. */
+function parseCsv(text: string, separator: "," | ";") {
   const field = new RegExp(`(?:"([^"]*(?:""[^"]*)*)"|([^"${separator}\\r\\n]*))(${separator}|\\r?\\n|$)`, "y");
   const lines: string[][] = [[]];
   for (;;) {

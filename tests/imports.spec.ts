@@ -504,3 +504,10 @@ test("small differences in spelling do not make gear that is already here new", 
   const shown = await (await upload(ada, "", "name\nExample rope 60m\nExample caffe\u0300\n")).text();
   expect(shown).toMatch(/New \(0\).*Matching \(1\).*Row 3.*Uncertain \(1\).*Row 2.*It is Example rope, 60 m/s);
 });
+
+test("a semicolon in a title does not change what separates the columns", async ({ ada }) => {
+  for (const title of ['"notes; remarks"', "notes; remarks"]) {
+    const shown = await (await upload(ada, "", `name,count,${title}\nExample lamp,2,old\n`)).text();
+    expect(shown).toMatch(/Not imported: notes; remarks.*New \(1\).*Row 2.*Example lamp.*2 pieces/s);
+  }
+});
