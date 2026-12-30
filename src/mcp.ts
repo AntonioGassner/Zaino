@@ -31,7 +31,6 @@ import {
   highestCount,
   holderOf,
   listItems,
-  locationOf,
   longestText,
   onHand,
   openPhoto,
@@ -546,6 +545,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
 
 const instructions = `Zaino records the gear of people and associations. You act for one person and can do what they can.
 Gear in a stash has an owner, a depositor and a recorder, but nobody who is responsible for it until someone withdraws it.
+The location and onHand of an item are about its pieces on hand, and stored lists its pieces in stashes.
 Every record has a version. Send the one you read last when you change the record.
 Only the person can confirm changes of access and of an item's owner, in Zaino itself. Tell them where, and read the record again to see whether they did.`;
 
@@ -579,7 +579,6 @@ function describeItem(owner: Space, item: Item) {
     ...facts,
     owner: owner.name,
     holder: holderOf(item),
-    location: locationOf(item),
     onHand: onHand(item),
     loans: loans.map(describeLoan),
     withdrawals: withdrawals.map(({ takenAt, ...withdrawal }) => ({ ...withdrawal, takenAt: moment(takenAt) })),

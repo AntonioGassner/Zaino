@@ -56,7 +56,7 @@ test("Dia's agent records Bo's deposit, Cy's agent checks and takes the rope, an
   expect(await use(dias, "list_depositable")).toEqual([]);
   expect(await use(adas, "read_item", { item: idOf(rope) })).toMatchObject({
     holder: "Bo until stored",
-    location: "Example Stash",
+    location: null,
     onHand: 0,
     loans: [],
     availability: "Available",
@@ -135,6 +135,19 @@ test("Ada's agent finds and takes back only her own gear, and outsiders' agents 
 
   expect(await use(adas, "withdraw", { deposit: own, version: stored.version, pieces: 1 })).toContain("Ada is now the holder");
   expect(await use(adas, "read_item", { item: idOf(canister) })).toMatchObject({ holder: "Ada: 1, Unknown: 1", onHand: 1, stored: [{ count: 1 }], loans: [] });
+});
+
+test("Ada's agent reads where the slings at home are apart from those in a stash, and can send that back", async ({ app, ada, dia }) => {
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  await giveAccess(dia, stash, ada);
+  const item = idOf(await addItemDirectly(ada, { name: "Example sling", count: "5", location: "Example shed" }));
+  await depositDirectly(ada, stash, "Example sling", "2");
+  const agent = await clientOf(app, ada);
+  const apart = { location: "Example shed", onHand: 3, stored: [{ stash: "Example Stash", count: 2 }] };
+  const { version, location } = await use(agent, "read_item", { item });
+  expect(await use(agent, "update_item", { item, version, location })).toMatchObject(apart);
+  await depositDirectly(ada, stash, "Example sling", "3");
+  expect(await use(agent, "read_item", { item })).toMatchObject({ location: "Example shed", onHand: 0, stored: [{ count: 2 }, { count: 3 }] });
 });
 
 for (const role of ["contributor", "administrator"] as const) {
