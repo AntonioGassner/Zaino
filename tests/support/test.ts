@@ -1,25 +1,16 @@
-import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test as base, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
 import { initialize, startApp, temporaryState, type App } from "./app.ts";
 import { startProvider, type Flaw, type Person, type Provider } from "./provider.ts";
 
 export { expect };
 
-/** Each worker keeps one app and provider running. Each test gets an Ada and a Bo with empty inventories. */
-export const test = base.extend<{ newPeople: void; ada: APIRequestContext; bo: APIRequestContext }, { app: App; provider: Provider }>({
+/** For tests that start their own app. Each worker keeps one provider, and each test gets an Ada and a Bo no app has seen. */
+export const testWithoutApp = base.extend<{ newPeople: void }, { provider: Provider }>({
   provider: [
     async ({}, use) => {
       const provider = await startProvider();
       await use(provider);
       provider.stop();
-    },
-    { scope: "worker" },
-  ],
-  app: [
-    async ({ provider }, use) => {
-      using state = temporaryState();
-      initialize(state.path);
-      await using app = await startApp(state.path, provider);
-      await use(app);
     },
     { scope: "worker" },
   ],
@@ -30,19 +21,34 @@ export const test = base.extend<{ newPeople: void; ada: APIRequestContext; bo: A
     },
     { auto: true },
   ],
-  // Direct requests with a person's own session, sent the way the app's forms send them.
-  ada: async ({ playwright, app }, use) => {
-    const ada = await playwright.request.newContext({ baseURL: app.url, extraHTTPHeaders: { origin: app.url } });
-    await signInDirectly(ada, "Ada");
-    await use(ada);
-    await ada.dispose();
-  },
-  bo: async ({ playwright, app }, use) => {
-    const bo = await playwright.request.newContext({ baseURL: app.url, extraHTTPHeaders: { origin: app.url } });
-    await signInDirectly(bo, "Bo");
-    await use(bo);
-    await bo.dispose();
-  },
+});
+
+/** Direct requests with a person's own session, sent the way the app's forms send them. */
+function signedIn(person: Person) {
+  return async (
+    { playwright, app }: PlaywrightWorkerArgs & { app: App },
+    use: (requests: APIRequestContext) => Promise<void>,
+  ) => {
+    const requests = await playwright.request.newContext({ baseURL: app.url, extraHTTPHeaders: { origin: app.url } });
+    await signInDirectly(requests, person);
+    await use(requests);
+    await requests.dispose();
+  };
+}
+
+/** Each worker also keeps one app running, where every test's Ada and Bo start with empty inventories. */
+export const test = testWithoutApp.extend<{ ada: APIRequestContext; bo: APIRequestContext }, { app: App }>({
+  app: [
+    async ({ provider }, use) => {
+      using state = temporaryState();
+      initialize(state.path);
+      await using app = await startApp(state.path, provider);
+      await use(app);
+    },
+    { scope: "worker" },
+  ],
+  ada: signedIn("Ada"),
+  bo: signedIn("Bo"),
   baseURL: async ({ app }, use) => use(app.url),
 });
 
@@ -50,6 +56,15 @@ export async function signIn(page: Page, person: Person) {
   await page.goto("/");
   await page.getByRole("link", { name: "Sign in with Google" }).click();
   await page.getByRole("link", { name: person }).click();
+}
+
+export async function addItem(page: Page, name: string, weight = "") {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Add an item" }).click();
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Weight in grams").fill(weight);
+  await page.getByRole("button", { name: "Add item" }).click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
 }
 
 /** Goes through the identity flow with direct requests and returns the app's answer to the identity. */

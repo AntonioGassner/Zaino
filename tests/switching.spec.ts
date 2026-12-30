@@ -1,15 +1,9 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { expect, signIn, test } from "./support/test.ts";
-
-// Phones keep pages for the back button. Playwright turns that off unless told otherwise.
-test.use({ launchOptions: { ignoreDefaultArgs: ["--disable-back-forward-cache"] } });
+import { addItem, expect, signIn, test } from "./support/test.ts";
 
 async function openAdasLamp(page: Page) {
   await signIn(page, "Ada");
-  await page.getByRole("link", { name: "Add an item" }).click();
-  await page.getByLabel("Name").fill("Example lamp");
-  await page.getByRole("button", { name: "Add item" }).click();
-  await expect(page.getByRole("heading", { name: "Example lamp" })).toBeVisible();
+  await addItem(page, "Example lamp");
 }
 
 async function expectNothingOfAdas(page: Page, lamp: string) {

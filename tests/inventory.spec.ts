@@ -1,14 +1,4 @@
-import type { Page } from "@playwright/test";
-import { expect, signIn, test } from "./support/test.ts";
-
-async function addItem(page: Page, name: string, weight = "") {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Add an item" }).click();
-  await page.getByLabel("Name").fill(name);
-  await page.getByLabel("Weight in grams").fill(weight);
-  await page.getByRole("button", { name: "Add item" }).click();
-  await expect(page.getByRole("heading", { name })).toBeVisible();
-}
+import { addItem, expect, signIn, test } from "./support/test.ts";
 
 test("the total shows the known weight and how many weights are missing", async ({ page }) => {
   await signIn(page, "Ada");

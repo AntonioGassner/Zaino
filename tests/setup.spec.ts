@@ -1,5 +1,5 @@
 import { initialize, startApp, temporaryState } from "./support/app.ts";
-import { addItemDirectly, expect, signInDirectly, test } from "./support/test.ts";
+import { addItemDirectly, expect, signInDirectly, testWithoutApp as test } from "./support/test.ts";
 
 test("Ada reopens the same inventory after the app restarts", async ({ provider, playwright }) => {
   using state = temporaryState();
