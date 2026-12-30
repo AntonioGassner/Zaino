@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { request as startRequest, type IncomingMessage } from "node:http";
+import { text } from "node:stream/consumers";
 import { alter } from "./support/app.ts";
 import { agentKey, clientOf, idOf, openClient, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import {
@@ -182,6 +185,42 @@ test("only a key that is connected now opens records, and it opens no page", asy
   alter(app, "d1/miniflare-D1DatabaseObject", `UPDATE agents SET expires_at = unixepoch() WHERE person_id = '${adasCode}'`);
   await expect(use(agent, "list_spaces")).rejects.toThrow();
   expect(await (await ada.get("/agents")).text()).toContain("No agent is connected");
+});
+
+test("a call that is still arriving when Ada disconnects its agent reads and changes nothing", async ({ app, ada }) => {
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" });
+  const key = await agentKey(ada);
+  const disconnect = (await (await ada.get("/agents")).text()).match(/\/agents\/[\da-f-]+\/disconnect/)![0];
+  const calls = [
+    { name: "read_item", arguments: { item: idOf(lamp) } },
+    { name: "update_item", arguments: { item: idOf(lamp), version: "", name: "Taken" } },
+  ].map((params) => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+    const call = startRequest(`${app.url}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "content-length": body.length,
+      },
+    });
+    const answered = once(call, "response") as Promise<[IncomingMessage]>;
+    call.write(body.slice(0, 1));
+    return { answered, finish: () => call.end(body.slice(1)) };
+  });
+  // By the time that these are answered, the app has long begun with the calls.
+  for (const _ of [1, 2, 3]) expect((await ada.get(lamp)).status()).toBe(200);
+
+  expect((await ada.post(disconnect)).status()).toBe(200);
+  for (const { answered, finish } of calls) {
+    finish();
+    const [answer] = await answered;
+    const said = await text(answer);
+    expect(said).toContain("This agent is no longer connected.");
+    expect(said).not.toContain("Example lamp");
+  }
+  expect(await (await ada.get(lamp)).text()).toContain("Example lamp");
 });
 
 test("sending one connection form twice connects one agent, and Bo cannot use a form that Ada opened", async ({ ada, bo }) => {

@@ -41,6 +41,11 @@ export async function disconnectAgent(db: D1Database, person: Person, id: string
   await db.prepare("DELETE FROM agents WHERE id = ? AND person_id = ?").bind(id, person.id).run();
 }
 
+/** Whether the agent has neither been disconnected nor become too old. */
+export async function isConnected(db: D1Database, id: string) {
+  return (await db.prepare("SELECT 1 FROM agents WHERE id = ? AND expires_at > unixepoch()").bind(id).first()) !== null;
+}
+
 /** The agent with this key and the person it acts for. null when the key is unknown, disconnected or too old. */
 export async function findAgent(db: D1Database, key: string) {
   const agent = await db

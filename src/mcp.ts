@@ -1,5 +1,6 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { isConnected } from "./agents";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
 import {
@@ -81,6 +82,8 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
   ) {
     server.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (input) => {
       try {
+        // A call can take long to arrive, and the agent may be disconnected meanwhile.
+        if (!(await isConnected(db, agentId))) refuse("This agent is no longer connected.");
         const answer = await run(input);
         if (answer instanceof ArrayBuffer) {
           return { content: [{ type: "image", mimeType: "image/jpeg", data: new Uint8Array(answer).toBase64() }] };
