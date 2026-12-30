@@ -106,7 +106,7 @@ test("Dia sees which rows are new, matching or uncertain before anything is save
   const uncertain = group(page, "Uncertain (1)");
   await expect(uncertain).toContainText("Row 4");
   const choices = await uncertain.getByRole("combobox").locator("option").allTextContents();
-  expect(choices.sort()).toEqual(["Add it as a new item", "It is Example rope, 40 m", "It is Example rope, 60 m", "Leave it out for now"]);
+  expect(choices.sort()).toEqual(["Add it as a new item", "It is Example rope, 40 m · Unknown weight", "It is Example rope, 60 m · Unknown weight", "Leave it out for now"]);
   expect(await recordsOf(dia, Object.keys(before))).toEqual(before);
 
   const preview = new URL(page.url()).pathname;
@@ -190,7 +190,7 @@ test("a mixed import saves the new item and keeps a live value, which only a sep
   await openPreview(page, club, file);
   await expect(group(page, "Matching (2)").getByRole("listitem")).toHaveText([/Row 2/, /Row 3/]);
   await page.getByRole("checkbox", { name: "Replace the weight 2900 g with 3000 g" }).check();
-  await page.getByLabel("What to do with row 4").selectOption("It is Example rope, 60 m");
+  await page.getByLabel("What to do with row 4").selectOption("It is Example rope, 60 m · Unknown weight");
   await apply();
   await expect(page.getByRole("listitem")).toHaveCount(3);
   await page.goto(drill);
@@ -483,4 +483,17 @@ test("a refused import keeps what was chosen, unless the preview has changed", a
   await expect(page.getByRole("alert")).toContainText("the inventory changed after the preview");
   await expect(page.getByRole("checkbox", { name: "Replace the weight 95 g with 100 g" })).not.toBeChecked();
   await expect(rope).toHaveText("Leave it out for now");
+});
+
+test("the items that an uncertain row may be can be told apart by their facts", async ({ ada }) => {
+  const rope = { name: "Example rope", distinction: "60 m", weight: "3600" };
+  await addItemDirectly(ada, { ...rope, condition: "good", location: "Example shed" });
+  await addItemDirectly(ada, { ...rope, condition: "worn", count: "2" });
+
+  const shown = await (await upload(ada, "", "name,distinction\nExample rope,60 m\n")).text();
+  const options = [...shown.matchAll(/<option[^>]*>(It is [^<]*)</g)].map(([, text]) => text);
+  expect(options.sort()).toEqual([
+    "It is Example rope, 2 pieces · 60 m · Worn · 7200 g",
+    "It is Example rope, 60 m · Good · Example shed · 3600 g",
+  ]);
 });

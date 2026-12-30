@@ -655,7 +655,7 @@ function ImportSummary({ agent, id, plan, decisions }: { agent: Child; id: strin
   const added = decisions.filter(({ item }) => item === null).length;
   const leftOut = decisions.filter(({ item }) => item === undefined).length;
   const choices = decisions.flatMap(({ row, item, replaced }) => {
-    const resolved = row.group === "uncertain" && item !== undefined ? [item ? `It is ${itemName(item)}` : "Add it as a new item"] : [];
+    const resolved = row.group === "uncertain" && item !== undefined ? [item ? itemChoice(item) : "Add it as a new item"] : [];
     return [...resolved, ...replaced.map(replacement)].map((choice) => `Row ${row.listed.row}, ${row.listed.name}: ${choice}`);
   });
   return (
@@ -1016,7 +1016,7 @@ export function ImportPage(props: { person: Person; plan: OpenImport; choices?: 
                     <option value="">Leave it out for now</option>
                     {candidates.map((item) => (
                       <option value={`${listed.row} ${item.id}`} selected={item.id === chosen}>
-                        It is {itemName(item)}
+                        {itemChoice(item)}
                       </option>
                     ))}
                     <option value={`${listed.row} new`} selected={chosen === null}>
@@ -1058,12 +1058,12 @@ function ImportGroup<Row extends PlannedRow>(props: { name: string; rows: Row[];
   );
 }
 
-function listedFacts({ count, ...facts }: ListedRow) {
-  const gear = { ...facts, ...noSupply, count: count ?? 1, photoKey: null };
-  return [setsApart(gear), facts.location, weight(gear)].filter(Boolean).join(" · ");
-}
+const listedFacts = ({ count, ...facts }: ListedRow) => factsOf({ ...facts, ...noSupply, count: count ?? 1, photoKey: null });
 
-const itemName = ({ name, distinction }: Pick<Item, "name" | "distinction">) => [name, distinction].filter(Boolean).join(", ");
+const factsOf = (gear: Gear & Pick<Item, "location">) => [setsApart(gear), gear.location, weight(gear)].filter(Boolean).join(" · ");
+
+/** Tells an item apart from others with the same name where no photo can. */
+const itemChoice = (item: Item) => `It is ${item.name}, ${factsOf(item)}`;
 
 const detailNames: Record<Detail, string> = {
   name: "name",
