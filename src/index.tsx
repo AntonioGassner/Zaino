@@ -62,7 +62,7 @@ import {
 
 const cookie = { prefix: "host", path: "/", secure: true, httpOnly: true, sameSite: "Lax" } satisfies CookieOptions;
 
-type App = { Bindings: Env; Variables: { person: Person; space: Space } };
+type App = { Bindings: Env; Variables: { person: Person; space: Space; newId: string } };
 
 const app = new Hono<App>();
 
@@ -132,21 +132,29 @@ const requireAdministrator: MiddlewareHandler<App> = async (c, next) =>
   c.var.space.role === "administrator" ? next() : refuse(c);
 const requireManager: MiddlewareHandler<App> = async (c, next) => (canManage(c.var.space) ? next() : refuse(c));
 
+/** Opens the inventory for which a form that adds a record was opened. Someone else may have signed in since then. */
+const openNewOwner: MiddlewareHandler<App> = async (c, next) => {
+  const form = await c.req.parseBody();
+  const space = typeof form.owner === "string" ? await findSpace(c.env.DB, c.var.person, form.owner) : null;
+  if (!space || space.kind === "stash" || !isNewId(form.id)) {
+    return c.html(<MessagePage title="Nothing was saved" text="Open the inventory and start again from there." />, 409);
+  }
+  c.set("space", space);
+  c.set("newId", form.id);
+  await next();
+};
+
 app.on("GET", ["/items/new", "/spaces/:space/items/new"], openInventory, requireManager, (c) =>
   c.html(<NewItemPage person={c.var.person} owner={c.var.space} />),
 );
 
-app.post("/items", async (c) => {
-  const { person } = c.var;
+app.post("/items", openNewOwner, requireManager, async (c) => {
+  const { person, space, newId } = c.var;
   const form = await c.req.parseBody();
-  const owner = await findNewOwner(c, form);
-  if (!owner || !isNewId(form.id)) {
-    return c.html(<MessagePage title="Nothing was saved" text="Open the inventory and add the item again." />, 409);
-  }
-  const entry = await readItemEntry(owner, form);
-  if ("problem" in entry) return c.html(<NewItemPage person={person} owner={owner} typed={form} problem={entry.problem} />, 400);
-  await addItem(c.env, owner, form.id, entry);
-  return c.redirect(`/items/${form.id}`, 303);
+  const entry = await readItemEntry(space, form);
+  if ("problem" in entry) return c.html(<NewItemPage person={person} owner={space} typed={form} problem={entry.problem} />, 400);
+  await addItem(c.env, space, newId, entry);
+  return c.redirect(`/items/${newId}`, 303);
 });
 
 app.on("GET", ["/items/without-photo", "/spaces/:space/items/without-photo"], openInventory, async (c) => {
@@ -171,7 +179,7 @@ app.post("/items/:id", openOwnerOf("items"), requireManager, async (c) => {
   if ("problem" in entry) return showItem(c, 400, entry.problem, form);
   if (isChange(form) && (await editItem(c.env, c.var.space, id, entry, form))) return c.redirect(`/items/${id}`, 303);
   // What was typed is not filled in again, because the other fields would undo the newer change.
-  return showItem(c, 409, `${itemChanged}, and choose a new photo again if you had one.`);
+  return showItem(c, 409, `${changedSince("item")} Also choose a new photo again if you had one.`);
 });
 
 app.post("/items/:id/condition", openOwnerOf("items"), async (c) => {
@@ -182,7 +190,7 @@ app.post("/items/:id/condition", openOwnerOf("items"), async (c) => {
   if (isChange(form) && (await changeCondition(c.env.DB, c.var.space, id, entry.condition, form))) {
     return c.redirect(`/items/${id}`, 303);
   }
-  return showItem(c, 409, `${itemChanged}.`);
+  return showItem(c, 409, changedSince("item"));
 });
 
 app.post("/items/:id/owner", openOwnerOf("items"), requireAdministrator, async (c) => {
@@ -192,7 +200,7 @@ app.post("/items/:id/owner", openOwnerOf("items"), requireAdministrator, async (
   // The same answer whether or not there is such an owner.
   if (!right) return showItem(c, 400, "Choose an association that you administer.");
   if (isChange(form) && (await correctOwner(c.env.DB, c.var.space, id, right, form))) return c.redirect(`/items/${id}`, 303);
-  return showItem(c, 409, `${itemChanged}.`);
+  return showItem(c, 409, changedSince("item"));
 });
 
 app.post("/items/:id/split", openOwnerOf("items"), requireManager, async (c) => {
@@ -209,7 +217,7 @@ app.post("/items/:id/sighting", openOwnerOf("items"), async (c) => {
   const id = c.req.param("id");
   const { seen } = await c.req.parseBody();
   if (typeof seen === "string" && (await confirmSighting(c.env.DB, c.var.space, id, seen))) return c.redirect(`/items/${id}`, 303);
-  return showItem(c, 409, `${itemChanged}.`);
+  return showItem(c, 409, changedSince("item"));
 });
 
 app.on("GET", ["/kits", "/spaces/:space/kits"], openInventory, async (c) => {
@@ -222,20 +230,16 @@ app.on("GET", ["/kits/new", "/spaces/:space/kits/new"], openInventory, requireMa
   return c.html(<NewKitPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
 });
 
-app.post("/kits", async (c) => {
-  const { person } = c.var;
+app.post("/kits", openNewOwner, requireManager, async (c) => {
+  const { person, space, newId } = c.var;
   const form = await c.req.parseBody();
-  const owner = await findNewOwner(c, form);
-  if (!owner || !isNewId(form.id)) {
-    return c.html(<MessagePage title="Nothing was saved" text="Open the kits and make the kit again." />, 409);
-  }
-  const items = await listItems(c.env.DB, owner);
+  const items = await listItems(c.env.DB, space);
   const entry = readKitEntry(form, items);
   if ("problem" in entry) {
-    return c.html(<NewKitPage person={person} owner={owner} items={items} typed={form} problem={entry.problem} />, 400);
+    return c.html(<NewKitPage person={person} owner={space} items={items} typed={form} problem={entry.problem} />, 400);
   }
-  await addKit(c.env.DB, owner, form.id, entry);
-  return c.redirect(`/kits/${form.id}`, 303);
+  await addKit(c.env.DB, space, newId, entry);
+  return c.redirect(`/kits/${newId}`, 303);
 });
 
 app.get("/kits/:id", openOwnerOf("kits"), async (c) => {
@@ -259,8 +263,7 @@ app.post("/kits/:id", openOwnerOf("kits"), requireManager, async (c) => {
     return c.redirect(`/kits/${kit.id}`, 303);
   }
   const current = (await findKit(c.env.DB, space, kit.id))!; // Nothing removes kits.
-  const problem =
-    "Nothing was saved, because the kit changed after you opened this page. You see it as it is now. Make your change again.";
+  const problem = changedSince("kit");
   return c.html(<KitPage person={person} owner={space} kit={current} items={await listItems(c.env.DB, space)} problem={problem} />, 409);
 });
 
@@ -269,19 +272,16 @@ app.on("GET", ["/notes", "/spaces/:space/notes"], openInventory, async (c) => {
   return c.html(<NotesPage person={person} owner={space} notes={await listNotes(c.env.DB, space)} />);
 });
 
-app.post("/notes", async (c) => {
+app.post("/notes", openNewOwner, requireManager, async (c) => {
+  const { person, space, newId } = c.var;
   const form = await c.req.parseBody();
-  const owner = await findNewOwner(c, form);
-  if (!owner || !isNewId(form.id)) {
-    return c.html(<MessagePage title="Nothing was saved" text="Open the notes and add the note again." />, 409);
-  }
   const entry = readNoteEntry(form);
   if ("problem" in entry) {
-    const notes = await listNotes(c.env.DB, owner);
-    return c.html(<NotesPage person={c.var.person} owner={owner} notes={notes} typed={form} problem={entry.problem} />, 400);
+    const notes = await listNotes(c.env.DB, space);
+    return c.html(<NotesPage person={person} owner={space} notes={notes} typed={form} problem={entry.problem} />, 400);
   }
-  await addNote(c.env.DB, owner, form.id, entry);
-  return c.redirect(`${pathOf(owner)}/notes`, 303);
+  await addNote(c.env.DB, space, newId, entry);
+  return c.redirect(`${pathOf(space)}/notes`, 303);
 });
 
 app.get("/notes/:id", openOwnerOf("lender_notes"), requireManager, async (c) => {
@@ -300,9 +300,7 @@ app.post("/notes/:id", openOwnerOf("lender_notes"), requireManager, async (c) =>
     return c.redirect(`${pathOf(space)}/notes`, 303);
   }
   const note = (await findNote(c.env.DB, space, id))!; // Nothing removes notes.
-  const problem = isEntry
-    ? "Nothing was saved, because the note changed after you opened this page. You see it as it is now. Make your change again."
-    : entry.problem;
+  const problem = isEntry ? changedSince("note") : entry.problem;
   return c.html(
     <NotePage person={person} owner={space} note={note} typed={isEntry ? undefined : form} problem={problem} />,
     isEntry ? 409 : 400,
@@ -374,8 +372,8 @@ app.onError((error, c) => {
 
 app.notFound((c) => c.html(<MessagePage title="Not found" text="There is nothing here that you can see." />, 404));
 
-const itemChanged =
-  "Nothing was saved, because the item changed after you opened this page. You see it as it is now. Make your change again";
+const changedSince = (record: "item" | "kit" | "note") =>
+  `Nothing was saved, because the ${record} changed after you opened this page. You see it as it is now. Make your change again.`;
 
 /** The space that the path names, which is the person's own unless it names another one. */
 async function findSpaceInPath(c: Context<App>) {
@@ -412,15 +410,6 @@ async function showAccess(c: Context<App>, status: 200 | 400 | 409 = 200, proble
 /** For people who can see a record but may not do this with it. Everyone else is told that it does not exist. */
 function refuse(c: Context<App>) {
   return c.html(<MessagePage title="Not allowed" text="Only an administrator can do this. Nothing was changed." />, 403);
-}
-
-/**
- * The inventory for which a form that adds a record was opened. Someone else may have signed in since then, or the
- * person may no longer manage it, and then it is null.
- */
-async function findNewOwner(c: Context<App>, form: Record<string, unknown>) {
-  const owner = typeof form.owner === "string" ? await findSpace(c.env.DB, c.var.person, form.owner) : null;
-  return owner && owner.kind !== "stash" && canManage(owner) ? owner : null;
 }
 
 async function endSession(c: Context<App>) {

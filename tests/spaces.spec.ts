@@ -201,8 +201,8 @@ test("Cy cannot manage access, items or kits of the club and the stash by direct
     expect((await cy.post(path, { form })).status()).toBe(403);
   }
   for (const path of ["items/new", "kits/new"]) expect((await cy.get(`${club}/${path}`)).status()).toBe(403);
-  expect((await cy.post("/items", { form: { ...(await openAddForm(dia, club)), ...itemEntry({ name: "Taken" }) } })).status()).toBe(409);
-  expect((await cy.post("/kits", { form: { ...(await openForm(dia, `${club}/kits/new`)), name: "Taken" } })).status()).toBe(409);
+  expect((await cy.post("/items", { form: { ...(await openAddForm(dia, club)), ...itemEntry({ name: "Taken" }) } })).status()).toBe(403);
+  expect((await cy.post("/kits", { form: { ...(await openForm(dia, `${club}/kits/new`)), name: "Taken" } })).status()).toBe(403);
 
   expect(await recordsOf(dia, Object.keys(before))).toEqual(before);
   for (const path of [ropes, kit, club]) expect(await (await cy.get(path)).text()).not.toMatch(/Save changes|Split off|Add an item|Access/);

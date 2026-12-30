@@ -86,9 +86,9 @@ test("neither Bo, a signed-out caller nor a contributor can change a note, and o
   for (const [person, options, status] of [[bo, {}, 404], [request, signedOut, 401]] as const) {
     expect((await person.get(`${club}/notes`, options)).status()).toBe(status);
   }
-  for (const [person, owner] of [[bo, club], [cy, club]] as const) {
-    const form = { ...taken, owner: owner.replace("/spaces/", ""), id: crypto.randomUUID() };
-    expect((await person.post("/notes", { form })).status()).toBe(409);
+  for (const [person, status] of [[bo, 409], [cy, 403]] as const) {
+    const form = { ...taken, owner: club.replace("/spaces/", ""), id: crypto.randomUUID() };
+    expect((await person.post("/notes", { form })).status()).toBe(status);
   }
 
   expect([await recordsOf(ada, ["/notes", private_]), await recordsOf(dia, [`${club}/notes`, shared])]).toEqual(before);
