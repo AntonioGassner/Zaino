@@ -452,7 +452,7 @@ async function showItem(c: Context<App>, status: 200 | 400 | 409 = 200, problem?
   );
 }
 
-const noSuchRequest = "This request is no longer open. If you have just confirmed it, look at the record to see the change.";
+const noSuchRequest = "This request is no longer open. Either it was answered or the records have changed since. Look at them as they are now.";
 
 async function showAgents(c: Context<App>, status: 200 | 400 | 409 = 200, problem?: string) {
   const { person } = c.var;

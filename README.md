@@ -44,7 +44,7 @@ An agent is an MCP client on your computer that reads and changes the same recor
 
 The key works for 30 days, or until you press **Disconnect**. Whoever has it can act as you, so keep it out of shared files. It opens no page of the app.
 
-An agent can only ask to give or revoke access and to correct an owner. You confirm or refuse each request under **Agents**. A confirmation counts once, for the change that is shown, and only if you may still make it. Which changes need one is provisional.
+An agent can only ask to give or revoke access and to correct an owner. You confirm or refuse each request under **Agents**. A confirmation counts once, for the change that is shown, and only if you may still make it. A request ends without an answer when the item or that person's access changes first, or when you may no longer make the change. Which changes need one is provisional.
 
 Photos from agents must be JPEG images of at most 1280 pixels with nothing but the picture, because no browser removes the place where they were taken.
 

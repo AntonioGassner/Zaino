@@ -109,6 +109,13 @@ export const nobodyHasCode = "Nobody here has this code. Ask the person to copy 
 
 export const needsAdministrator = ({ name }: Space) => `${name} needs an administrator. Make someone else one first.`;
 
+/** Agents' requests about someone's access show what it is now, so they end when it changes. Runs right after the change. */
+function endRequests(db: D1Database, space: Space, personId: string) {
+  return db
+    .prepare("DELETE FROM agent_requests WHERE changes() > 0 AND change ->> 'space' = ? AND change ->> 'person' = ?")
+    .bind(space.id, personId);
+}
+
 /** Provisional: who may appoint a new administrator once the last one is gone is still open. */
 const anotherAdministrator = `EXISTS (SELECT 1 FROM access AS other
   WHERE other.space_id = access.space_id AND other.person_id <> access.person_id AND other.role = 'administrator')`;
@@ -118,23 +125,27 @@ const anotherAdministrator = `EXISTS (SELECT 1 FROM access AS other
  * or the space would lose its last administrator.
  */
 export async function grantAccess(db: D1Database, space: Space, { id, role }: Omit<Member, "name">) {
-  const { meta } = await db
-    .prepare(
-      `INSERT INTO access (person_id, space_id, role) SELECT id, ?, ? FROM people WHERE id = ?
-       ON CONFLICT (person_id, space_id) DO UPDATE SET role = excluded.role
-       WHERE excluded.role = 'administrator' OR ${anotherAdministrator}`,
-    )
-    .bind(space.id, role, id)
-    .run();
-  return meta.changes > 0;
+  const [granted] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO access (person_id, space_id, role) SELECT id, ?, ? FROM people WHERE id = ?
+         ON CONFLICT (person_id, space_id) DO UPDATE SET role = excluded.role
+         WHERE excluded.role = 'administrator' OR ${anotherAdministrator}`,
+      )
+      .bind(space.id, role, id),
+    endRequests(db, space, id),
+  ]);
+  return granted.meta.changes > 0;
 }
 
 /** Ends the person's access, unless the space would lose its last administrator. */
 export async function revokeAccess(db: D1Database, space: Space, personId: string) {
-  await db
-    .prepare(`DELETE FROM access WHERE space_id = ? AND person_id = ? AND (role <> 'administrator' OR ${anotherAdministrator})`)
-    .bind(space.id, personId)
-    .run();
+  await db.batch([
+    db
+      .prepare(`DELETE FROM access WHERE space_id = ? AND person_id = ? AND (role <> 'administrator' OR ${anotherAdministrator})`)
+      .bind(space.id, personId),
+    endRequests(db, space, personId),
+  ]);
 }
 
 export async function hasAccess(db: D1Database, space: Space, personId: string) {

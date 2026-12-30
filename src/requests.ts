@@ -47,7 +47,7 @@ export async function requestChange(db: D1Database, person: Person, agentId: str
   return null;
 }
 
-/** The requests that the person can confirm now. */
+/** The requests that the person can confirm now. The others end, so that they cannot come back later. */
 export async function listRequests(db: D1Database, person: Person): Promise<OpenRequest[]> {
   const { results } = await db
     .prepare(
@@ -56,11 +56,16 @@ export async function listRequests(db: D1Database, person: Person): Promise<Open
     )
     .bind(person.id)
     .all<{ id: string; agent: string; change: string }>();
-  const requests = results.map(async ({ id, agent, change }) => {
-    const open = await openChange(db, person, JSON.parse(change));
+  const changes = await Promise.all(results.map(({ change }) => openChange(db, person, JSON.parse(change))));
+  const requests = results.flatMap(({ id, agent }, index) => {
+    const open = changes[index];
     return "problem" in open ? [] : [{ id, agent, ...open }];
   });
-  return (await Promise.all(requests)).flat();
+  if (requests.length < results.length) {
+    const ended = results.map(({ id }) => id).filter((id) => !requests.some((request) => request.id === id));
+    await db.prepare("DELETE FROM agent_requests WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ended)).run();
+  }
+  return requests;
 }
 
 /**

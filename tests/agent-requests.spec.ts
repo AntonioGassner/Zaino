@@ -120,43 +120,66 @@ test("a confirmed owner correction moves that item to that owner, once, and noth
   expect(await openRequests(dia)).toHaveLength(2);
 });
 
-test("a request that no longer fits the records changes nothing when it is confirmed", async ({ app, ada, cy, dia }) => {
+test("a request that no longer fits the records changes nothing when it is confirmed, and stays away", async ({ app, ada, cy, dia }) => {
   const club = await addSpace(app, "association", "Example Club", dia);
   const right = await addSpace(app, "association", "Example Diving Club", dia);
+  const other = await addSpace(app, "association", "Example Ski Club", dia);
   await giveAccess(dia, club, cy, "administrator");
   const fin = await addItemDirectly(dia, { name: "Example fin" }, undefined, club);
   const agent = await clientOf(app, dia);
-  const [space, diasCode] = [idOf(club), await personalCode(dia)];
-  const confirm = async () => {
-    const answers = await Promise.all((await openRequests(dia)).map((path) => dia.post(`${path}/confirm`)));
-    return Promise.all(answers.map(async (answer) => [answer.status(), await answer.text()] as const));
+  const [space, diasCode, adasCode] = [idOf(club), await personalCode(dia), await personalCode(ada)];
+  const confirm = async (path: string) => {
+    const answer = await dia.post(`${path}/confirm`);
+    expect(answer.status()).toBe(409);
+    return answer.text();
   };
 
-  await use(agent, "correct_owner", { item: idOf(fin), version: "", owner: idOf(right) });
-  const [path] = await openRequests(dia);
+  for (const owner of [right, other]) await use(agent, "correct_owner", { item: idOf(fin), version: "", owner: idOf(owner) });
+  const [correction] = await openRequests(dia);
   await use(agent, "change_condition", { item: idOf(fin), version: "", condition: "worn" });
-  expect(await openRequests(dia)).toEqual([]);
+  expect(await confirm(correction)).toContain("because the item changed");
   expect(await (await dia.get("/agents")).text()).not.toContain("Example fin");
-  const stale = await dia.post(`${path}/confirm`);
-  expect(stale.status()).toBe(409);
-  expect(await stale.text()).toContain("because the item changed");
   expect((await use(agent, "read_item", { item: idOf(fin) })).owner).toBe("Example Club");
 
-  await use(agent, "revoke_access", { space, person: await personalCode(cy) });
-  await dia.post(`${club}/access`, { form: { person: await personalCode(cy), role: "contributor" } });
+  await giveAccess(dia, club, cy);
   await use(agent, "revoke_access", { space, person: diasCode });
-  const answers = await confirm();
-  expect(answers.map(([status]) => status).sort()).toEqual([200, 409]);
-  expect(answers.find(([status]) => status === 409)![1]).toContain("Example Club needs an administrator. Make someone else one first.");
+  const [revocation] = await openRequests(dia);
+  expect(await confirm(revocation)).toContain("Example Club needs an administrator. Make someone else one first.");
   expect((await dia.get(`${club}/access`)).status()).toBe(200);
 
-  await use(agent, "grant_access", { space, person: await personalCode(ada), role: "administrator" });
+  for (const role of ["administrator", "contributor"]) await use(agent, "grant_access", { space, person: adasCode, role });
   const [grant] = await openRequests(dia);
   await giveAccess(dia, club, cy, "administrator");
   await cy.post(`${club}/access`, { form: { person: diasCode, role: "contributor" } });
+  expect(await confirm(grant)).toContain("Only an administrator can do this.");
   expect(await openRequests(dia)).toEqual([]);
-  expect((await dia.post(`${grant}/confirm`)).status()).toBe(409);
+  await giveAccess(cy, club, dia, "administrator");
+  expect(await openRequests(dia)).toEqual([]);
   expect((await ada.get(club)).status()).toBe(404);
+});
+
+test("a request about someone's access ends when that access changes, and does not come back", async ({ app, ada, bo, cy, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", dia);
+  await giveAccess(dia, club, bo, "administrator");
+  const agent = await clientOf(app, dia);
+  const [space, person] = [idOf(club), await personalCode(cy)];
+  await use(agent, "grant_access", { space, person: await personalCode(ada), role: "contributor" });
+  const unrelated = await openRequests(dia);
+
+  await use(agent, "grant_access", { space, person, role: "contributor" });
+  const [, grant] = await openRequests(dia);
+  // Dia's page still says that Cy has no access.
+  await giveAccess(bo, club, cy, "administrator");
+  const late = await dia.post(`${grant}/confirm`);
+  expect(late.status()).toBe(409);
+  expect(await late.text()).toContain("This request is no longer open.");
+  expect((await cy.get(`${club}/access`)).status()).toBe(200);
+
+  await use(agent, "revoke_access", { space, person });
+  await dia.post(`${club}/access/revoke`, { form: { person } });
+  await giveAccess(dia, club, cy);
+  expect(await openRequests(dia)).toEqual(unrelated);
+  expect((await cy.get(club)).status()).toBe(200);
 });
 
 test("nobody but Dia can answer her agent's request, and it ends with the agent", async ({ app, bo, cy, dia, request }) => {
