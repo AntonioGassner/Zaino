@@ -97,21 +97,25 @@ export interface DepositableGear extends Gear {
   canPermit: number;
 }
 
+/** Person ?1 and whoever lets them record deposits. Without this limit, each query would read the gear of everyone. */
+const involved = "(SELECT ?1 UNION SELECT giver_id FROM deposit_permissions WHERE recorder_id = ?1)";
+
 /**
- * Who may record the deposit of which gear without anyone's permission. That is everyone with access to the inventory for
- * its pieces on hand, and the holder or whoever manages the inventory for lent pieces. The first leave the pieces themselves,
- * and lent pieces are left by their holder.
+ * Who of those involved may record the deposit of which gear without anyone's permission. That is everyone with access to
+ * the inventory for its pieces on hand, and the holder or whoever manages the inventory for lent pieces. The first leave the
+ * pieces themselves, and lent pieces are left by their holder.
  */
 const authorities = `WITH authorities AS (
   SELECT access.person_id AS person_id, role <> 'contributor' AS can_permit, items.id AS id, items.id AS item_id, NULL AS loan_id,
     items.count - ${awayPieces} AS count, items.last_change AS last_change, access.person_id AS depositor_id, NULL AS depositor_name
   FROM access JOIN items ON items.owner_id = access.space_id
+  WHERE access.person_id IN ${involved}
   UNION ALL
   SELECT party.id, 1, loans.id, item_id, loans.id, loans.count, loans.last_change, loans.holder_id, holder_name
   FROM loans JOIN items ON items.id = item_id
   JOIN people AS party ON (party.id = loans.holder_id AND ${lostSpace} IS NULL)
     OR EXISTS (SELECT 1 FROM access WHERE person_id = party.id AND space_id = items.owner_id AND role <> 'contributor')
-  WHERE returned_at IS NULL
+  WHERE returned_at IS NULL AND party.id IN ${involved}
 )`;
 
 /** A permission counts only while whoever gave it may still record the deposit themselves. */
@@ -119,6 +123,7 @@ const openPermissions = `deposit_permissions AS permissions JOIN authorities
   ON person_id = giver_id AND can_permit AND authorities.item_id = permissions.item_id AND authorities.loan_id IS permissions.loan_id
     AND (permissions.loan_id IS NULL OR last_change = loan_change)`;
 
+/** CROSS JOIN only fixes the order, because SQLite would otherwise look for these few chances in all items. */
 const depositableGear = `${authorities},
   chances AS (
     SELECT id, item_id, loan_id, count, last_change, depositor_id, depositor_name, NULL AS giver_id, can_permit
@@ -131,7 +136,7 @@ const depositableGear = `${authorities},
   SELECT chances.id, item_id AS itemId, loan_id AS loanId, chances.count, chances.last_change AS lastChange, ${gearColumns},
     depositor_id AS depositorId, coalesce(depositor_name, depositor.name) AS depositor, giver.name AS giver,
     can_permit AS canPermit
-  FROM chances JOIN items ON items.id = item_id
+  FROM chances CROSS JOIN items ON items.id = item_id
   LEFT JOIN people AS depositor ON depositor.id = depositor_id LEFT JOIN people AS giver ON giver.id = giver_id`;
 
 export async function listDepositable(db: D1Database, person: Person) {
@@ -313,7 +318,7 @@ export async function listPermissions(db: D1Database, giver: Person, gear: Depos
     .prepare(
       `${authorities} SELECT permissions.id, people.name AS recorder, permissions.count
        FROM ${openPermissions} JOIN people ON people.id = recorder_id
-       WHERE giver_id = ? AND authorities.id = ? ORDER BY permissions.rowid`,
+       WHERE giver_id = ?1 AND authorities.id = ?2 ORDER BY permissions.rowid`,
     )
     .bind(giver.id, gear.id)
     .all<DepositPermission>();
