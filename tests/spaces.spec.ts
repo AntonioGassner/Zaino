@@ -329,6 +329,24 @@ test("an owner is corrected only between clubs that the person administers", asy
   ]).toEqual(before);
 });
 
+test("an owner correction sent twice at once answers both times with the corrected item", async ({ app, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", dia);
+  const right = await addSpace(app, "association", "Example Diving Club", dia);
+  const fins = await Promise.all([1, 2, 3, 4].map(() => addItemDirectly(dia, { name: "Example fin" }, undefined, club)));
+
+  const answers = await Promise.all(
+    fins.flatMap((fin) => {
+      const form = { seen: "", change: crypto.randomUUID(), owner: right.replace("/spaces/", "") };
+      return [1, 2].map(() => dia.post(`${fin}/owner`, { form }));
+    }),
+  );
+
+  for (const answer of answers) {
+    expect(answer.status()).toBe(200);
+    expect(await answer.text()).toContain("<dt>Owner</dt><dd>Example Diving Club</dd>");
+  }
+});
+
 test("sending one owner correction twice corrects once, and an older form undoes nothing", async ({ app, dia }) => {
   const club = await addSpace(app, "association", "Example Club", dia);
   const right = await addSpace(app, "association", "Example Diving Club", dia);

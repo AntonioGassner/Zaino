@@ -241,15 +241,16 @@ export async function changeCondition(
 
 /**
  * Records that the item belongs to another association than was recorded, and takes it out of the kits of the wrong one.
- * Returns false and changes nothing in the same case as `editItem`.
+ * Returns false and changes nothing in the same case as `editItem`. A form sent twice at once finds the item with either
+ * owner.
  */
 export async function correctOwner(db: D1Database, owner: Space, id: string, right: Space, { seen, change }: Change) {
   const wrongKits = `owner_id <> (SELECT owner_id FROM items WHERE id = ?1)
     AND id IN (SELECT kit_id FROM kit_items WHERE item_id = ?1)`;
   const [update] = await db.batch([
     db
-      .prepare("UPDATE items SET owner_id = ?, last_change = ? WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)")
-      .bind(right.id, change, id, owner.id, seen, change),
+      .prepare("UPDATE items SET owner_id = ?1, last_change = ?2 WHERE id = ?3 AND owner_id IN (?1, ?4) AND last_change IN (?2, ?5)")
+      .bind(right.id, change, id, owner.id, seen),
     db.prepare(`UPDATE kits SET last_change = ?2 WHERE ${wrongKits}`).bind(id, change),
     db.prepare(`DELETE FROM kit_items WHERE item_id = ?1 AND kit_id IN (SELECT id FROM kits WHERE ${wrongKits})`).bind(id),
   ]);
