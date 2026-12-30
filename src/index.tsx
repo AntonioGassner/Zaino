@@ -27,6 +27,7 @@ import {
 } from "./deposits";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
+import { addImport, applyImport, cancelImport, decide, importGone, openImport, readChoices, readListFile } from "./imports";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
 import {
   addItem,
@@ -74,6 +75,7 @@ import {
   BorrowedPage,
   DepositablePage,
   DepositPage,
+  ImportPage,
   InventoryPage,
   ItemPage,
   KitPage,
@@ -82,6 +84,7 @@ import {
   LentPage,
   LoanPage,
   MessagePage,
+  NewImportPage,
   NewItemPage,
   NewKitPage,
   NotePage,
@@ -168,6 +171,7 @@ app.use("/deposits/*", requirePerson);
 app.use("/gear/*", requirePerson);
 app.use("/loans/*", requirePerson);
 app.use("/kits/*", requirePerson);
+app.use("/imports/*", requirePerson);
 app.use("/notes/*", requirePerson);
 app.use("/spaces/*", requirePerson);
 app.use("/agents/*", requirePerson);
@@ -405,6 +409,34 @@ app.post("/kits/:id", openOwnerOf("kits"), requireManager, async (c) => {
   const current = (await findKit(c.env.DB, space, kit.id))!; // Nothing removes kits.
   const problem = changedSince("kit");
   return c.html(<KitPage person={person} owner={space} kit={current} items={await listItems(c.env.DB, space)} problem={problem} />, 409);
+});
+
+app.on("GET", ["/imports/new", "/spaces/:space/imports/new"], openInventory, requireManager, (c) =>
+  c.html(<NewImportPage person={c.var.person} owner={c.var.space} />),
+);
+
+app.post("/imports", openNewOwner, requireManager, async (c) => {
+  const { person, space, newId } = c.var;
+  const list = await readListFile(space, (await c.req.parseBody()).list);
+  if ("problem" in list) return c.html(<NewImportPage person={person} owner={space} problem={list.problem} />, 400);
+  await addImport(c.env.DB, person, space, newId, list);
+  return c.redirect(`/imports/${newId}`, 303);
+});
+
+app.get("/imports/:id", (c) => showImport(c));
+
+app.post("/imports/:id", async (c) => {
+  const choices = readChoices(await c.req.parseBody());
+  const plan = await openImport(c.env.DB, c.var.person, c.req.param("id"));
+  if (!plan) return showImport(c);
+  const decided = decide(plan, choices);
+  const refusal = "problem" in decided ? decided : await applyImport(c.env.DB, plan, decided.decisions);
+  return refusal ? showImport(c, refusal.problem) : c.redirect(pathOf(plan.space) || "/", 303);
+});
+
+app.post("/imports/:id/cancel", async (c) => {
+  const space = await cancelImport(c.env.DB, c.var.person, c.req.param("id"));
+  return space ? c.redirect(pathOf(space) || "/", 303) : c.notFound();
 });
 
 app.on("GET", ["/notes", "/spaces/:space/notes"], openInventory, async (c) => {
@@ -732,6 +764,14 @@ async function showLoan(c: Context<App>, status: 200 | 400 | 403 | 409 = 200, pr
   const loan = await findBorrowed(c.env.DB, c.var.person, c.req.param("id")!);
   if (!loan) return c.notFound();
   return c.html(<LoanPage person={c.var.person} loan={loan} typed={typed} problem={problem} />, status);
+}
+
+/** Shows what the import in the path would do now. */
+async function showImport(c: Context<App>, problem?: string) {
+  const { person } = c.var;
+  const plan = await openImport(c.env.DB, person, c.req.param("id")!);
+  if (!plan) return c.html(<MessagePage title="Nothing to import" text={importGone} />, 404);
+  return c.html(<ImportPage person={person} plan={plan} problem={problem} />, problem ? 409 : 200);
 }
 
 /** Answers with the photo of what `find` finds, which `page` shows. */

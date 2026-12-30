@@ -1,3 +1,4 @@
+import { applyImport, decide, importGone, openImport, type Choices, type Decision, type OpenImport } from "./imports";
 import { correctOwner, findItems, type Item } from "./inventory";
 import type { Person } from "./sessions";
 import {
@@ -25,13 +26,16 @@ export type SensitiveChange =
   | { kind: "grant"; space: string; person: string; role: SharedRole }
   | { kind: "revoke"; space: string; person: string }
   /** `owner` is the right one, and `version` the item's `lastChange` when the agent read it. */
-  | { kind: "owner"; item: string; version: string; owner: string };
+  | { kind: "owner"; item: string; version: string; owner: string }
+  /** `import` is the list for one inventory, with what the agent chose from its preview. */
+  | ({ kind: "import"; import: string } & Choices);
 
 /** The change with its records as they are now. */
 type OpenChange =
   | { kind: "grant"; space: Space; candidate: Candidate; role: SharedRole }
   | { kind: "revoke"; space: Space; candidate: Candidate }
-  | { kind: "owner"; item: Item; owner: Space; right: Space };
+  | { kind: "owner"; item: Item; owner: Space; right: Space }
+  | { kind: "import"; plan: OpenImport; decisions: Decision[] };
 
 /** `agent` is the name of the one that asks. */
 export type OpenRequest = OpenChange & { id: string; agent: string };
@@ -86,6 +90,7 @@ export async function takeRequest(db: D1Database, person: Person, id: string) {
 async function carryOut(db: D1Database, person: Person, id: string, change: SensitiveChange) {
   const [open] = await openChanges(db, person, [change]);
   if ("problem" in open) return open;
+  if (open.kind === "import") return applyImport(db, open.plan, open.decisions);
   if (open.kind === "owner") {
     const { item, owner, right } = open;
     const isCorrected = await correctOwner(db, owner, item.id, right, { seen: item.lastChange, change: id });
@@ -103,15 +108,24 @@ async function carryOut(db: D1Database, person: Person, id: string, change: Sens
 /** Finds the records of each change, or says why the person cannot make it now. */
 async function openChanges(db: D1Database, person: Person, changes: SensitiveChange[]) {
   const spaces = [personalSpace(person), ...(await listSharedSpaces(db, person))];
-  const [items, candidates] = await Promise.all([
+  const [items, candidates, plans] = await Promise.all([
     findItems(db, spaces, changes.flatMap((change) => (change.kind === "owner" ? change.item : []))),
-    findCandidates(db, changes.filter((change) => change.kind !== "owner")),
+    findCandidates(db, changes.filter((change) => change.kind === "grant" || change.kind === "revoke")),
+    Promise.all(changes.map((change) => (change.kind === "import" ? openImport(db, person, change.import) : null))),
   ]);
-  return changes.map((change) => openChange(change, spaces, items, candidates));
+  return changes.map((change, index) =>
+    change.kind === "import" ? openImportChange(change, plans[index]) : openChange(change, spaces, items, candidates),
+  );
+}
+
+function openImportChange(choices: Choices, plan: OpenImport | null): OpenChange | { problem: string } {
+  if (!plan) return { problem: importGone };
+  const decided = decide(plan, choices);
+  return "problem" in decided ? decided : { kind: "import", plan, ...decided };
 }
 
 function openChange(
-  change: SensitiveChange,
+  change: Exclude<SensitiveChange, { kind: "import" }>,
   spaces: Space[],
   items: Awaited<ReturnType<typeof findItems>>,
   candidates: Candidate[],

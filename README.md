@@ -35,6 +35,31 @@ The administrators then open it in the app and use **Access** to add contributor
 
 What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. In a stash they also record deposits and withdrawals. For [supplies](#keep-supplies-in-a-stash), two provisional rules differ from that table. Nobody takes those of others without a permission, and everyone with a role in the stash can record what is left of them. Only administrators change anything else.
 
+### Import a list
+
+Open your own inventory, or that of an association you administer, and press **Import a list**. Choose a CSV file, which any spreadsheet can save. Zaino only reads it, so your list stays as it is.
+
+```csv
+name,count,weight_grams,distinction,condition,location
+Example carabiner,6,50,,good,Example shed
+Example rope,1,,"60 m, dynamic",good,Example shed
+```
+
+- The first row names the columns. Only `name` is required, the order does not matter, and the preview lists the columns that Zaino does not import.
+- `count` is the number of identical pieces, or 1 if it is empty. `weight_grams` is the weight of one piece in whole grams. `condition` is `good`, `worn`, `broken` or `spoiled`. What is empty stays unknown.
+- Commas or semicolons separate the columns. The file has to be in UTF-8 and can have up to 2,000 items and 500,000 characters.
+- A list with a mistake is refused as a whole, with the numbers of the rows to correct.
+
+The preview saves nothing in the inventory. It shows three groups:
+
+- **New** rows become items.
+- **Matching** rows are here already, because they were imported before or because exactly one item has the same name and the same text about what sets it apart. Zaino keeps what it knows and shows where the list differs. Check a difference to replace that one detail.
+- **Uncertain** rows may be gear that is already here, or are in the list more than once. They stay out until you say which item each one is, or that it is new.
+
+Zaino remembers which item each row became. You can import the list again after you renamed an item, added a photo or corrected a detail, and get no duplicates. A row counts as another one when its `name` or `distinction` changes in the list. Holders, supplies, photos and sightings are not part of a list, so add them in Zaino.
+
+If the inventory changes before you press **Import**, so that the preview is no longer right, nothing is saved and you see a new one. An open preview is yours alone. It ends after a day, when you cancel it, or when you may no longer import there. All of this is a [default to try](docs/requirements.md#defaults-to-try).
+
 ### Lend and borrow gear
 
 Open an item and press **Lend** to record who takes how many of its pieces. Name someone by their personal code, which they find under **Associations and stashes**, or by name if they have no account. The item stays in your inventory, and **Lent gear** lists what is away by who has it. An association's administrators lend its gear in the same way.
@@ -78,7 +103,7 @@ An agent is an MCP client on your computer that reads and changes the same recor
 
 The key works for 30 days, or until you press **Disconnect**. Whoever has it can act as you, so keep it out of shared files. It opens no page of the app.
 
-An agent can only ask to give or revoke access and to correct an owner. You confirm or refuse each request under **Agents**. A confirmation counts once, for the change that is shown, and only if you may still make it. A request ends without an answer when the item or that person's access changes first, or when you may no longer make the change. Which changes need one is provisional.
+An agent can only ask to import a list, to give or revoke access and to correct an owner. You confirm or refuse each request under **Agents**. A confirmation counts once, for the change that is shown, and only if you may still make it. For an import that is the one list, its inventory and every choice that the agent made about it. A request ends without an answer when the item, that person's access or what the import would do changes first, or when you may no longer make the change. Which changes need one is provisional.
 
 Photos from agents must be JPEG images of at most 1280 pixels with nothing but the picture, because no browser removes the place where they were taken.
 

@@ -20,6 +20,7 @@ import {
 } from "./deposits";
 import type { Env } from "./env";
 import { describeFailure } from "./failures";
+import { addImport, columns, details, importGone, openImport, readList, type OpenImport } from "./imports";
 import {
   addItem,
   amountBases,
@@ -582,6 +583,43 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     },
   );
 
+  addTool(
+    "preview_import",
+    "Compares a list with one inventory and saves nothing there. Matching rows keep what Zaino knows, and uncertain rows stay out, unless the person decides otherwise. The preview lasts a day.",
+    {
+      space: z.string(),
+      csv: z
+        .string()
+        .describe(
+          `The text of a CSV file. Its first row names the columns, of which Zaino imports ${Object.values(columns).join(", ")}. Only name is required. The condition is ${conditions.join(", ")} or empty, and what is empty stays unknown.`,
+        ),
+    },
+    async ({ space, csv }) => {
+      const owner = toManage(await openInventory(space));
+      const id = crypto.randomUUID();
+      await addImport(db, person, owner, id, usable(readList(owner, csv)));
+      return describeImport((await openImport(db, person, id)) ?? refuse(importGone));
+    },
+  );
+
+  addTool(
+    "apply_import",
+    "Asks the person to confirm that a previewed list is imported. Ask them what uncertain rows are and before you replace anything.",
+    {
+      import: z.string(),
+      version: z.string().describe("The version of the preview"),
+      resolve: z
+        .array(z.strictObject({ row: z.int(), item: z.string().nullable().describe("One of the row's candidates, or null for a new item") }))
+        .default([])
+        .describe("What uncertain rows are. The others stay out."),
+      replace: z
+        .array(z.strictObject({ row: z.int(), detail: z.enum(details) }))
+        .default([])
+        .describe("Which differences of matching rows replace what Zaino knows"),
+    },
+    async (choices) => askFor({ kind: "import", ...choices }),
+  );
+
   const personalCode = z.string().trim().describe("The personal code that the other person sees in Zaino");
 
   addTool(
@@ -612,7 +650,7 @@ const instructions = `Zaino records the gear of people and associations. You act
 Gear in a stash has an owner, a depositor and a recorder, but nobody who is responsible for it until someone withdraws it.
 The location and onHand of an item are about its pieces on hand, and stored lists its pieces in stashes.
 Every record has a version. Send the one you read last when you change the record.
-Only the person can confirm changes of access and of an item's owner, in Zaino itself. Tell them where, and read the record again to see whether they did.`;
+Only the person can confirm imports and changes of access and of an item's owner, in Zaino itself. Tell them where, and read the record again to see whether they did.`;
 
 function refuse(reason: string): never {
   throw new Refused(reason);
@@ -657,6 +695,23 @@ function describeItem(owner: Space, item: Item) {
     lastChecked: lastCheckedAt && moment(lastCheckedAt),
     hasPhoto: photoKey !== null,
     version: lastChange,
+  };
+}
+
+/** What an agent sees of a preview. */
+function describeImport({ id, version, space, rows, leftOut }: OpenImport) {
+  return {
+    ...{ import: id, version, into: space.name },
+    new: rows.flatMap((row) => (row.group === "new" ? row.listed : [])),
+    matching: rows.flatMap((row) =>
+      row.group === "matching" ? { row: row.listed.row, item: row.item.id, name: row.item.name, differences: row.differences } : [],
+    ),
+    uncertain: rows.flatMap((row) =>
+      row.group === "uncertain"
+        ? { ...row.listed, reason: row.reason, candidates: row.candidates.map((item) => describeItem(space, item)) }
+        : [],
+    ),
+    columnsLeftOut: leftOut,
   };
 }
 

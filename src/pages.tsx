@@ -2,6 +2,7 @@ import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import type { Agent } from "./agents";
 import { latestDay, noPermission, type DepositableGear, type DepositPermission, type StoredGear } from "./deposits";
+import { columns, mostRows, type Decision, type Detail, type Difference, type ListedRow, type OpenImport, type PlannedRow } from "./imports";
 import {
   availability,
   conditions,
@@ -11,6 +12,7 @@ import {
   lentCount,
   locationOf,
   longestText,
+  noSupply,
   onHand,
   storedCount,
   totalWeight,
@@ -112,6 +114,11 @@ export function InventoryPage({ person, owner, items }: { person: Person; owner:
       {canManage(owner) && (
         <a class="button" href={`${pathOf(owner)}/items/new`}>
           Add an item
+        </a>
+      )}
+      {canManage(owner) && (
+        <a class="button quiet" href={`${pathOf(owner)}/imports/new`}>
+          Import a list
         </a>
       )}
       {isOwn && (
@@ -621,6 +628,7 @@ function RequestSummary({ request }: { request: OpenRequest }) {
       </>
     );
   }
+  if (request.kind === "import") return <ImportSummary agent={agent} plan={request.plan} decisions={request.decisions} />;
   const { space, candidate } = request;
   return (
     <>
@@ -638,6 +646,28 @@ function RequestSummary({ request }: { request: OpenRequest }) {
       <small>
         Personal code <code>{candidate.id}</code>
       </small>
+    </>
+  );
+}
+
+/** What the import would do, with everything that the agent chose. */
+function ImportSummary({ agent, plan, decisions }: { agent: Child; plan: OpenImport; decisions: Decision[] }) {
+  const added = decisions.filter(({ item }) => item === null).length;
+  const leftOut = decisions.filter(({ item }) => item === undefined).length;
+  const choices = decisions.flatMap(({ row, item, replaced }) => {
+    const resolved = row.group === "uncertain" && item !== undefined ? [item ? `It is ${itemName(item)}` : "Add it as a new item"] : [];
+    return [...resolved, ...replaced.map(replacement)].map((choice) => `Row ${row.listed.row}, ${row.listed.name}: ${choice}`);
+  });
+  return (
+    <>
+      {agent} asks to import a list into <b>{inventoryName(plan.space)}</b>
+      <small>
+        {added} new {added === 1 ? "item" : "items"} · {decisions.length - added - leftOut} already here · {leftOut} left out as uncertain
+      </small>
+      {choices.map((choice) => (
+        <small>{choice}</small>
+      ))}
+      <a href={`/imports/${plan.id}`}>See the whole list</a>
     </>
   );
 }
@@ -901,6 +931,141 @@ export function NewItemPage(props: { person: Person; owner: Space; typed?: Typed
       </ItemForm>
     </Page>
   );
+}
+
+export function NewImportPage({ person, owner, problem }: { person: Person; owner: Space; problem?: string }) {
+  return (
+    <Page title="Import a list" personId={person.id}>
+      <InventoryLink owner={owner} />
+      <h1>Import a list</h1>
+      <p>Choose a CSV file with up to {mostRows} items for {inventoryName(owner)}. You see what it would do before anything is saved, and the file stays as it is.</p>
+      <p>
+        The first row names the columns, which can be <code>{Object.values(columns).join(", ")}</code>. Only{" "}
+        <code>{columns.name}</code> is required. The weight is that of one piece, and the condition is {conditions.join(", ")} or empty.
+        What is empty stays unknown.
+      </p>
+      <form method="post" action="/imports" enctype="multipart/form-data">
+        <NewRecordFields owner={owner} />
+        {problem && <p role="alert">{problem} Nothing was imported.</p>}
+        <label>
+          List as a CSV file
+          <input name="list" type="file" accept=".csv,text/csv" required />
+        </label>
+        <button>Preview</button>
+      </form>
+    </Page>
+  );
+}
+
+const inventoryName = (owner: Space) => (owner.kind === "personal" ? "your own inventory" : owner.name);
+
+export function ImportPage({ person, plan, problem }: { person: Person; plan: OpenImport; problem?: string }) {
+  const { id, space, rows, leftOut, version } = plan;
+  const inGroup = <Group extends PlannedRow["group"]>(group: Group) =>
+    rows.filter((row): row is PlannedRow & { group: Group } => row.group === group);
+  const [added, matching, uncertain] = [inGroup("new"), inGroup("matching"), inGroup("uncertain")];
+  return (
+    <Page title="Import a list" personId={person.id}>
+      <InventoryLink owner={space} />
+      <h1>Import into {inventoryName(space)}</h1>
+      {problem && <p role="alert">{problem}</p>}
+      <p>Nothing is saved yet. Check what the import would do.</p>
+      {leftOut.length > 0 && <p>Not imported: {leftOut.join(", ")}</p>}
+      <form method="post" action={`/imports/${id}`} autocomplete="off">
+        <input type="hidden" name="version" value={version} />
+        <ImportGroup name="New" rows={added} about="These become new items.">
+          {() => undefined}
+        </ImportGroup>
+        <ImportGroup name="Matching" rows={matching} about="These are here already and keep what Zaino knows, unless you choose to replace it.">
+          {({ listed, item, differences }) => (
+            <>
+              <a href={`/items/${item.id}`}>
+                <ItemSummary item={item} />
+              </a>
+              {differences.map((difference) => (
+                <label class="check">
+                  <input type="checkbox" name="replace[]" value={`${listed.row} ${difference.detail}`} />
+                  {replacement(difference)}
+                </label>
+              ))}
+            </>
+          )}
+        </ImportGroup>
+        <ImportGroup name="Uncertain" rows={uncertain} about="Zaino cannot tell what these are. It leaves them out until you decide.">
+          {({ listed, reason, candidates }) => (
+            <>
+              <p>{reason}</p>
+              {candidates.map((item) => (
+                <a href={`/items/${item.id}`}>
+                  <ItemSummary item={item} />
+                </a>
+              ))}
+              <label>
+                What to do with row {listed.row}
+                <select name="resolve[]">
+                  <option value="">Leave it out for now</option>
+                  {candidates.map((item) => (
+                    <option value={`${listed.row} ${item.id}`}>It is {itemName(item)}</option>
+                  ))}
+                  <option value={`${listed.row} new`}>Add it as a new item</option>
+                </select>
+              </label>
+            </>
+          )}
+        </ImportGroup>
+        <button>Import</button>
+      </form>
+      <form method="post" action={`/imports/${id}/cancel`}>
+        <button class="quiet">Cancel</button>
+      </form>
+    </Page>
+  );
+}
+
+/** `children` shows what Zaino has for a row. */
+function ImportGroup<Row extends PlannedRow>(props: { name: string; rows: Row[]; about: string; children: (row: Row) => Child }) {
+  const { name, rows, about, children } = props;
+  const title = `${name} (${rows.length})`;
+  return (
+    <section aria-label={title}>
+      <h2>{title}</h2>
+      {rows.length > 0 && <p>{about}</p>}
+      <ul class="items">
+        {rows.map((row) => (
+          <li>
+            Row {row.listed.row}: <b>{row.listed.name}</b>
+            <small>{listedFacts(row.listed)}</small>
+            {children(row)}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function listedFacts({ count, ...facts }: ListedRow) {
+  const gear = { ...facts, ...noSupply, count: count ?? 1, photoKey: null };
+  return [setsApart(gear), facts.location, weight(gear)].filter(Boolean).join(" · ");
+}
+
+const itemName = ({ name, distinction }: Pick<Item, "name" | "distinction">) => [name, distinction].filter(Boolean).join(", ");
+
+const detailNames: Record<Detail, string> = {
+  name: "name",
+  count: "count",
+  weightGrams: "weight",
+  distinction: "description of what sets it apart",
+  condition: "condition",
+  location: "location",
+};
+
+function replacement({ detail, live, listed }: Difference) {
+  const show = (value: Difference["live"]) => {
+    if (value === null) return "Unknown";
+    if (detail === "condition") return conditionNames[value as Condition]; // The only values of this detail.
+    return detail === "weightGrams" ? `${value} g` : value;
+  };
+  return `Replace the ${detailNames[detail]} ${show(live)} with ${show(listed)}`;
 }
 
 /** Whose record the form makes, and an identifier that lets it be sent twice without making two. */

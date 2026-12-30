@@ -30,6 +30,10 @@ _Avoid_: Condition
 The date someone last saw an item and confirmed its details. It is different from the date it was deposited.
 _Avoid_: Last updated, deposited
 
+**Import**:
+Adding gear from a list to one inventory after a preview of what is new, matching or uncertain. Repeating it adds no item twice and replaces no detail unless someone chooses that.
+_Avoid_: Sync, restore
+
 ### People and responsibility
 
 **Owner** (proprietario):

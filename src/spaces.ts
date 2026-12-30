@@ -138,6 +138,20 @@ function endPermissions(db: D1Database, space: Space, personId: string) {
     .bind(space.id, personId);
 }
 
+/**
+ * Ends the imports into the space of someone who does not administer it, so that they do not come back with their access.
+ * Runs after a change of their access.
+ */
+function endImports(db: D1Database, space: Space, personId: string) {
+  return db
+    .prepare(
+      `DELETE FROM imports
+       WHERE person_id = ?2 AND space_id = ?1
+         AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')`,
+    )
+    .bind(space.id, personId);
+}
+
 /** Provisional: who may appoint a new administrator once the last one is gone is still open. */
 const anotherAdministrator = `EXISTS (SELECT 1 FROM access AS other
   WHERE other.space_id = access.space_id AND other.person_id <> access.person_id AND other.role = 'administrator')`;
@@ -157,6 +171,7 @@ export async function grantAccess(db: D1Database, space: Space, { id, role }: Om
       .bind(space.id, role, id),
     endRequests(db, space, id),
     endPermissions(db, space, id),
+    endImports(db, space, id),
   ]);
   return granted.meta.changes > 0;
 }
@@ -174,6 +189,7 @@ export async function revokeAccess(db: D1Database, space: Space, personId: strin
     db.prepare(`DELETE FROM ${revocable}`).bind(space.id, personId),
     endRequests(db, space, personId),
     endPermissions(db, space, personId),
+    endImports(db, space, personId),
     db
       .prepare(
         `DELETE FROM supply_permissions

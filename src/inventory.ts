@@ -173,7 +173,8 @@ async function readPhoto(field: unknown): Promise<ArrayBuffer | { problem: strin
   return photo && readJpeg(new Uint8Array(photo)) ? photo : { problem: "Choose a JPEG photo of up to 10 MB." };
 }
 
-function readItemDetails(owner: Space, form: Record<string, unknown>): Omit<ItemEntry, "photo"> | { problem: string } {
+/** The usable content of an item form without its photo, or what its sender needs to correct. */
+export function readItemDetails(owner: Space, form: Record<string, unknown>): Omit<ItemEntry, "photo"> | { problem: string } {
   const name = readText(form.name);
   if (!name) return { problem: `Give the item a name of up to ${longestText} characters.` };
   const count = readPieces(form.count);
@@ -240,6 +241,9 @@ export function readText(field: unknown) {
   const text = typeof field === "string" ? field.trim() : undefined;
   return text === undefined || text.length > longestText ? undefined : text;
 }
+
+/** People write the same text in different ways. Pages show any space between words as one. */
+export const plain = (text: string | null) => (text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
 /** null unless the field is a number of pieces that an item can have. */
 export const readPieces = (field: unknown) => readWholeNumber(field, highestCount);
