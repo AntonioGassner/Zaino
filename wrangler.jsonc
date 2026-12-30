@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-01",
   "send_metrics": false,
   "assets": { "directory": "public" },
+  "dev": { "port": 8787 },
   "vars": {
     "OIDC_ISSUER": "https://accounts.google.com",
     "FIXTURE_SIGN_IN": "off"
@@ -13,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "zaino",
-      // Stage 1 runs only on this computer. A hosted database needs its own approval and ID.
+      // No hosted database is approved. One would need its own ID here.
       "database_id": "local-only"
     }
   ]

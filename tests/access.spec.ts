@@ -1,5 +1,5 @@
 import type { APIResponse } from "@playwright/test";
-import { flaws } from "./support/provider.ts";
+import { exampleSettings, flaws } from "./support/provider.ts";
 import { addItemDirectly, expect, openAddForm, signInDirectly, test } from "./support/test.ts";
 
 /** A refusal must not repeat the callback's code and state, the app's secret or whose identity it was. */
@@ -9,7 +9,7 @@ async function expectBareRefusal(refusal: APIResponse) {
   expect(text).toContain("Sign-in did not work");
   const sent = [...new URL(refusal.url()).searchParams.values()];
   expect(sent).toHaveLength(2);
-  for (const secret of [...sent, "disposable-local-secret", "Ada"]) expect(text).not.toContain(secret);
+  for (const secret of [...sent, exampleSettings.OIDC_CLIENT_SECRET, "Ada"]) expect(text).not.toContain(secret);
 }
 
 for (const flaw of flaws) {
@@ -190,7 +190,7 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   const secrets = [
     ...cookies.map(({ value }) => value),
     ...new URL(refusedSignIn.url()).searchParams.values(),
-    "disposable-local-secret",
+    exampleSettings.OIDC_CLIENT_SECRET,
     "guess",
     "Example lamp",
     "attempt",

@@ -1,13 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseEnv } from "node:util";
-import type { Provider } from "./provider.ts";
-
-const wrangler = "node_modules/wrangler/bin/wrangler.js";
+import { exampleSettings, type Provider } from "./provider.ts";
 
 export type App = Awaited<ReturnType<typeof startApp>>;
 
@@ -17,37 +14,41 @@ export function temporaryState() {
   return { path, [Symbol.dispose]: () => rmSync(path, { recursive: true, maxRetries: 5 }) };
 }
 
-/** Creates the empty local database, as `npm run db:init` does. */
+/** Creates the empty local database with `npm run db:init`. */
 export function initialize(state: string) {
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
-    [wrangler, "d1", "migrations", "apply", "zaino", "--local", "--persist-to", state],
+    ["--run", "db:init", "--", "--persist-to", state],
     { encoding: "utf8" },
   );
   if (status !== 0) throw new Error(`Initialization failed:\n${stdout}${stderr}`);
 }
 
 /**
- * Runs the app as `npm run dev` does, with its own port and state, and stops it when it goes out of scope.
+ * Runs the app with `npm run dev`, its own port and its own state, and stops it when it goes out of scope.
  * Settings come from the committed example. A change to undefined leaves the default in wrangler.jsonc.
  */
 export async function startApp(state: string, provider: Provider, changes: NodeJS.Dict<string> = {}) {
   const port = await freePort();
   const settingsFile = join(state, "settings");
-  const settings = { ...parseEnv(readFileSync(".dev.vars.example", "utf8")), OIDC_ISSUER: provider.issuer, ...changes };
+  const settings = { ...exampleSettings, OIDC_ISSUER: provider.issuer, ...changes };
   const lines = Object.entries(settings).filter(([, value]) => value !== undefined);
   writeFileSync(settingsFile, lines.map(([name, value]) => `${name}=${value}`).join("\n"));
 
   const child = spawn(
     process.execPath,
     [
-      "--env-file=wrangler.env",
-      ...[wrangler, "dev", "--port", String(port), "--inspector-port", "0"],
+      ...["--run", "dev", "--", "--port", String(port), "--inspector-port", "0"],
       ...["--persist-to", state, "--env-file", settingsFile],
     ],
     { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" },
   );
   const exited = once(child, "exit");
+  // Wrangler runs the app in child processes, which have to stop with it.
+  const stop = () => {
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
+    else process.kill(-child.pid!, "SIGTERM");
+  };
   let log = "";
   const ready = new Promise<void>((resolve, reject) => {
     const read = (chunk: Buffer) => {
@@ -58,15 +59,15 @@ export async function startApp(state: string, provider: Provider, changes: NodeJ
     child.stderr.on("data", read);
     child.on("exit", () => reject(new Error(`The app stopped:\n${log}`)));
   });
-  await ready;
+  // Stopping it makes `ready` fail with the log, before the test's own 30 seconds run out.
+  const limit = setTimeout(stop, 20_000);
+  await ready.finally(() => clearTimeout(limit));
 
   return {
     url: `http://localhost:${port}`,
     log: () => log,
     async [Symbol.asyncDispose]() {
-      // Wrangler runs the app in child processes, which have to stop with it.
-      if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
-      else process.kill(-child.pid!, "SIGTERM");
+      stop();
       await exited;
     },
   };

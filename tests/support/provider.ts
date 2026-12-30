@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { parseEnv } from "node:util";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 export type Person = "Ada" | "Bo";
@@ -9,7 +11,8 @@ export type Person = "Ada" | "Bo";
 export const flaws = ["signature", "issuer", "audience", "nonce", "expiry"] as const;
 export type Flaw = (typeof flaws)[number];
 
-const client = { id: "zaino-local", secret: "disposable-local-secret" };
+/** The committed settings that connect a local app to this provider. */
+export const exampleSettings = parseEnv(readFileSync(".dev.vars.example", "utf8"));
 
 export type Provider = Awaited<ReturnType<typeof startProvider>>;
 
@@ -67,8 +70,8 @@ export async function startProvider(port = 0) {
       requests.delete(code);
       const verified =
         authorized &&
-        form.get("client_id") === client.id &&
-        form.get("client_secret") === client.secret &&
+        form.get("client_id") === exampleSettings.OIDC_CLIENT_ID &&
+        form.get("client_secret") === exampleSettings.OIDC_CLIENT_SECRET &&
         form.get("redirect_uri") === authorized.get("redirect_uri") &&
         authorized.get("code_challenge") ===
           createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
@@ -83,7 +86,7 @@ export async function startProvider(port = 0) {
       })
         .setProtectedHeader({ alg: "RS256", kid: key.kid })
         .setIssuer(flaw === "issuer" ? "https://accounts.example.com" : issuer)
-        .setAudience(flaw === "audience" ? "another-app" : client.id)
+        .setAudience(flaw === "audience" ? "another-app" : exampleSettings.OIDC_CLIENT_ID!) // The example sets it.
         .setSubject(`${person}${generation}`)
         .setIssuedAt(flaw === "expiry" ? now - 7200 : now)
         .setExpirationTime(flaw === "expiry" ? now - 3600 : now + 3600)
@@ -110,6 +113,6 @@ export async function startProvider(port = 0) {
 }
 
 if (import.meta.main) {
-  const { issuer } = await startProvider(8788);
+  const { issuer } = await startProvider(Number(new URL(exampleSettings.OIDC_ISSUER!).port)) // The example sets it.;
   console.log(`Disposable identity provider for Ada and Bo: ${issuer}`);
 }

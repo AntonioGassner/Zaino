@@ -7,7 +7,7 @@
   },
   "scripts": {
     "db:init": "wrangler d1 migrations apply zaino --local",
-    "dev": "node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js dev --port 8787",
+    "dev": "node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js dev",
     "provider": "node tests/support/provider.ts",
     "test": "playwright test",
     "test:smoke": "playwright test smoke.spec",
