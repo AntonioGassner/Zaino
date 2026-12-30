@@ -8,6 +8,7 @@ import {
   fact,
   itemEntry,
   openAddForm,
+  openForm,
   progressivePhoto,
   redPhoto,
   signIn,
@@ -158,7 +159,7 @@ test("a name of only spaces is refused before the chosen photo is lost", async (
 
 test("Bo and a signed-out visitor can neither open nor replace the photo of Ada's lamp", async ({ ada, bo, request, app }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
-  const multipart = { ...itemEntry({ name: "Taken", weight: "1" }), photo: bluePhoto };
+  const multipart = { ...(await openForm(ada, lamp)), ...itemEntry({ name: "Taken", weight: "1" }), photo: bluePhoto };
   const headers = { origin: app.url, cookie: "__Host-session=guess" };
 
   for (const [refusal, status] of [
@@ -222,7 +223,7 @@ test("a file that is not a usable JPEG image changes no photo and adds no item",
 test("a progressive JPEG image sent directly becomes the photo", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
 
-  await ada.post(lamp, { multipart: { ...itemEntry(), photo: progressivePhoto } });
+  await ada.post(lamp, { multipart: { ...(await openForm(ada, lamp)), ...itemEntry(), photo: progressivePhoto } });
 
   expect(await (await ada.get(`${lamp}/photo`)).body()).toEqual(progressivePhoto.buffer);
 });

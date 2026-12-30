@@ -155,22 +155,33 @@ function NewRecordFields({ owner }: { owner: Person }) {
   );
 }
 
+/** What the `Change` of a form consists of. */
+function ChangeFields({ seen }: { seen: unknown }) {
+  return (
+    <>
+      <input type="hidden" name="seen" value={text(seen)} />
+      <input type="hidden" name="change" value={crypto.randomUUID()} />
+    </>
+  );
+}
+
 export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem; problem?: string }) {
   const { person, item, problem } = props;
   const typed = props.typed ?? {
     name: item.name,
     count: item.count.toString(),
-    counted: item.count.toString(),
     weight: item.weightGrams?.toString(),
     distinction: item.distinction,
     condition: item.condition,
     holder: item.holder && "owner",
     location: item.location,
+    seen: item.lastChange,
   };
   return (
     <Page title={item.name} personId={person.id}>
       <InventoryLink />
       <h1>{item.name}</h1>
+      {problem && <p role="alert">{problem}</p>}
       {item.photoKey && <img class="photo" src={photoPath(item)} alt={`Photo of ${item.name}`} />}
       <dl>
         <dt>Owner</dt>
@@ -218,8 +229,8 @@ export function ItemPage(props: { person: Person; item: Item; typed?: TypedItem;
         </>
       )}
       <h2>Edit item</h2>
-      <ItemForm action={`/items/${item.id}`} typed={typed} problem={problem} button="Save changes">
-        <input type="hidden" name="counted" value={text(typed.counted)} />
+      <ItemForm action={`/items/${item.id}`} typed={typed} button="Save changes">
+        <ChangeFields seen={typed.seen} />
       </ItemForm>
     </Page>
   );
@@ -331,13 +342,13 @@ function InventoryLink() {
 interface TypedItem {
   name?: unknown;
   count?: unknown;
-  /** The count when the form was opened. */
-  counted?: unknown;
   weight?: unknown;
   distinction?: unknown;
   condition?: unknown;
   holder?: unknown;
   location?: unknown;
+  /** The item's `lastChange` when the form was opened. */
+  seen?: unknown;
 }
 
 function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; button: string; children?: Child }) {

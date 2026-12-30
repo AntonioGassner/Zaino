@@ -1,5 +1,18 @@
 import type { APIRequestContext } from "@playwright/test";
-import { addItem, addItemDirectly, bluePhoto, expect, fact, itemEntry, openForm, redPhoto, signIn, test } from "./support/test.ts";
+import {
+  addItem,
+  addItemDirectly,
+  bluePhoto,
+  choosePhoto,
+  expect,
+  fact,
+  hiddenFields,
+  itemEntry,
+  openForm,
+  redPhoto,
+  signIn,
+  test,
+} from "./support/test.ts";
 
 test("Ada records six identical carabiners as one item with a count of six", async ({ page }) => {
   await signIn(page, "Ada");
@@ -95,41 +108,68 @@ test("a photo of split pieces stays when the photo of the others is replaced", a
   const sling = await addItemDirectly(ada, { name: "Example sling", count: "2" }, redPhoto);
   const split = await ada.post(`${sling}/split`, { form: await openSplitForm(ada, sling) });
 
-  await ada.post(sling, { multipart: { ...itemEntry(), photo: bluePhoto } });
+  await ada.post(sling, { multipart: { ...(await openForm(ada, sling)), ...itemEntry(), photo: bluePhoto } });
 
   expect(await (await ada.get(`${new URL(split.url()).pathname}/photo`)).body()).toEqual(redPhoto.buffer);
 });
 
-test("an edit form opened before a split does not bring the split pieces back", async ({ page }) => {
+test("an edit form opened before another change saves nothing and shows the item as it is now", async ({ page }) => {
   await signIn(page, "Ada");
-  await addItem(page, "Example sling", { count: "3", weight: "50" });
+  await addItem(page, "Example sling", { count: "3", weight: "50", condition: "Good", photo: redPhoto });
   const stale = await page.context().newPage();
   await stale.goto(page.url());
   await page.getByLabel("How many to split off").fill("1");
   await page.getByRole("button", { name: "Split off" }).click();
   await expect(fact(page, "Count")).toHaveText("1");
+  await page.goto(stale.url());
+  await page.locator("form", { hasText: "Who has it" }).getByLabel("Condition").selectOption("Broken");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(fact(page, "Condition")).toHaveText("Broken");
 
   await stale.getByLabel("Where it is").fill("Example shed");
+  await choosePhoto(stale, bluePhoto);
   await stale.getByRole("button", { name: "Save changes" }).click();
-  await expect(stale.getByRole("alert").first()).toHaveText("The count changed to 2 since you opened this page. Check it and save again.");
+  const refusal = stale.getByText("Nothing was saved, because the item changed after you opened this page.");
+  await expect(refusal).toBeInViewport();
+  await expect(refusal).toContainText("choose a new photo again");
+  await stale.getByLabel("Where it is").fill("Example shed");
   await stale.getByRole("button", { name: "Save changes" }).click();
 
   await expect(fact(stale, "Location")).toHaveText("Example shed");
+  await expect(fact(stale, "Condition")).toHaveText("Broken");
   await expect(fact(stale, "Count")).toHaveText("2");
   await stale.getByRole("link", { name: "Inventory" }).click();
   await expect(stale.getByText("150 g known, 0 weights missing")).toBeVisible();
 });
 
-test("correcting a mistake in an edit form opened before a split does not bring the split pieces back", async ({ ada }) => {
-  const sling = await addItemDirectly(ada, { name: "Example sling", count: "3" });
-  const hidden = (answer: string) => answer.match(/name="counted" value="(\d+)"/)![1];
-  const counted = hidden(await (await ada.get(sling)).text());
+test("an edit form opened before a change is refused, also with the current count or after a mistake", async ({ ada }) => {
+  const slings = { name: "Example sling", count: "3", condition: "good" };
+  const sling = await addItemDirectly(ada, slings);
+  const stale = await openForm(ada, sling);
   await ada.post(`${sling}/split`, { form: await openSplitForm(ada, sling) });
 
-  const mistake = await ada.post(sling, { form: { ...itemEntry({ name: " ", count: "3" }), counted } });
+  // One sling was lost, so 2 is what Ada counts without the one that was split off.
+  expect((await ada.post(sling, { form: { ...stale, ...itemEntry({ ...slings, count: "2" }) } })).status()).toBe(409);
+  const mistake = await ada.post(sling, { form: { ...stale, ...itemEntry({ ...slings, name: " " }) } });
   expect(mistake.status()).toBe(400);
-  const corrected = { ...itemEntry({ count: "3" }), counted: hidden(await mistake.text()) };
-
+  const corrected = { ...hiddenFields(await mistake.text()), ...itemEntry(slings) };
   expect((await ada.post(sling, { form: corrected })).status()).toBe(409);
   expect(await (await ada.get("/")).text()).toContain("0 g known, 3 weights missing");
+
+  const beforeBroken = await openForm(ada, sling);
+  const pair = { ...slings, count: "2" };
+  await ada.post(sling, { form: { ...beforeBroken, ...itemEntry({ ...pair, condition: "broken" }) } });
+  expect((await ada.post(sling, { form: { ...beforeBroken, change: crypto.randomUUID(), ...itemEntry(pair) } })).status()).toBe(409);
+  expect((await ada.post(sling, { form: itemEntry(pair) })).status()).toBe(409);
+  expect(await (await ada.get(sling)).text()).toContain("<dt>Condition</dt><dd>Broken</dd>");
+});
+
+test("sending one edit form twice saves it once and refuses neither", async ({ ada }) => {
+  const sling = await addItemDirectly(ada, { name: "Example sling", count: "3" });
+  const form = { ...(await openForm(ada, sling)), ...itemEntry({ name: "Example sling", count: "2" }) };
+
+  const answers = await Promise.all([1, 2].map(() => ada.post(sling, { form })));
+
+  expect(answers.map((answer) => answer.status())).toEqual([200, 200]);
+  expect(await (await ada.get("/")).text()).toContain("0 g known, 2 weights missing");
 });

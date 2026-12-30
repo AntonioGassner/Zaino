@@ -55,7 +55,7 @@ test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ 
   const read = await bo.get(lamp);
   expect(read.status()).toBe(404);
   expect(await read.text()).not.toMatch(/Ada|Example lamp|100/);
-  const change = await bo.post(lamp, { form: { ...itemEntry({ name: "Taken", weight: "1" }), owner: "Ada" } });
+  const change = await bo.post(lamp, { form: { ...(await openForm(ada, lamp)), ...itemEntry({ name: "Taken", weight: "1" }), owner: "Ada" } });
   expect(change.status()).toBe(404);
   expect(await change.text()).not.toMatch(/Ada|Example lamp|100/);
 
@@ -65,7 +65,7 @@ test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ 
 test("a signed-out visitor cannot read or change an inventory", async ({ ada, request, app }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
   const headers = { origin: app.url, cookie: "__Host-session=guess", "x-user": "Ada" };
-  const form = { ...itemEntry({ name: "Taken" }), owner: "Ada" };
+  const form = { ...(await openForm(ada, lamp)), ...itemEntry({ name: "Taken" }), owner: "Ada" };
 
   const refusals = [
     await request.get(lamp, { headers }),
@@ -97,7 +97,7 @@ test("Bo and a signed-out visitor cannot use Ada's kits, split her count or conf
   // The forms carry new identifiers each time they are opened.
   const pages = async () => {
     const texts = await Promise.all(["/", "/kits", kit, sling, lamp].map(async (path) => (await ada.get(path)).text()));
-    return texts.map((text) => text.replace(/name="id" value="[^"]*"/g, ""));
+    return texts.map((text) => text.replace(/name="(id|change)" value="[^"]*"/g, ""));
   };
   const before = await pages();
   const headers = { origin: app.url, cookie: "__Host-session=guess" };
@@ -201,8 +201,9 @@ test("the item forms ask the browser not to remember what was typed", async ({ a
 
 test("another website cannot change Ada's lamp through her browser", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
+  const form = { ...(await openForm(ada, lamp)), ...itemEntry({ name: "Taken" }) };
 
-  const change = await ada.post(lamp, { form: itemEntry({ name: "Taken" }), headers: { origin: "https://example.com" } });
+  const change = await ada.post(lamp, { form, headers: { origin: "https://example.com" } });
 
   expect(change.status()).toBe(403);
   expect(await (await ada.get(lamp)).text()).toContain("Example lamp");
@@ -287,7 +288,7 @@ test("nothing that Ada's browser receives opens her photo around sign-in", async
     received.push(JSON.stringify(answer.headers()), await answer.text());
   }
   const identifiers = new Set(received.join().match(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g));
-  expect(identifiers.size).toBe(2); // Ada and her lamp
+  expect(identifiers.size).toBe(3); // Ada, her lamp and the opened edit form
 
   // Wrangler serves local objects here to anyone who knows their key.
   for (const key of ["", ...identifiers]) {

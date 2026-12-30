@@ -58,7 +58,7 @@ test("a kit follows its items through edits and splits", async ({ ada }) => {
   const kit = await addKitDirectly(ada, "Example kit", [ropes]);
 
   await ada.post(`${ropes}/split`, { form: { ...(await openForm(ada, ropes)), pieces: "1", distinction: "", condition: "worn" } });
-  await ada.post(ropes, { form: itemEntry({ name: "Example long rope", weight: "3600" }) });
+  await ada.post(ropes, { form: { ...(await openForm(ada, ropes)), ...itemEntry({ name: "Example long rope", weight: "3600" }) } });
 
   const page = await (await ada.get(kit)).text();
   expect(page).toContain("7200 g known, 0 weights missing");

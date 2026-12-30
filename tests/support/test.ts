@@ -112,8 +112,11 @@ export async function signInDirectly(request: APIRequestContext, person: Person,
 export const openAddForm = (owner: APIRequestContext) => openForm(owner, "/items/new");
 
 /** The hidden fields of the forms on a freshly opened page. */
-export async function openForm(owner: APIRequestContext, path: string): Promise<Record<string, string>> {
-  const page = await (await owner.get(path)).text();
+export async function openForm(owner: APIRequestContext, path: string) {
+  return hiddenFields(await (await owner.get(path)).text());
+}
+
+export function hiddenFields(page: string): Record<string, string> {
   return Object.fromEntries([...page.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(([, name, value]) => [name, value]));
 }
 

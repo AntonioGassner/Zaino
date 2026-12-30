@@ -40,6 +40,16 @@ export interface Item extends ItemDetails {
   holder: string | null;
   /** When someone last confirmed a sighting, in seconds since 1970. null when nobody has. */
   lastCheckedAt: number | null;
+  /** The `change` of the form that last changed the item, or empty when none has. */
+  lastChange: string;
+}
+
+/** What a form that changes a record sends to tell whether the record is still as its sender saw it. */
+export interface Change {
+  /** The record's `lastChange` when the form was opened. */
+  seen: string;
+  /** A new identifier, which lets the form be sent twice. */
+  change: string;
 }
 
 export const longestText = 200;
@@ -48,7 +58,8 @@ export const heaviestGrams = 9_999_999;
 const largestPhotoBytes = 10_000_000;
 
 const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, condition, location,
-  (SELECT name FROM people WHERE id = holder_id) AS holder, last_checked_at AS lastCheckedAt, photo_key AS photoKey`;
+  (SELECT name FROM people WHERE id = holder_id) AS holder, last_checked_at AS lastCheckedAt, last_change AS lastChange,
+  photo_key AS photoKey`;
 
 /** The usable content of a submitted item form, or what its sender needs to correct. */
 export async function readItemEntry(form: Record<string, unknown>): Promise<ItemEntry | { problem: string }> {
@@ -123,6 +134,10 @@ export function isNewId(id: unknown): id is string {
   return typeof id === "string" && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test(id);
 }
 
+export function isChange(form: Record<string, unknown>): form is Record<string, unknown> & Change {
+  return typeof form.seen === "string" && isNewId(form.change);
+}
+
 export async function listItems(db: D1Database, owner: Person) {
   const { results } = await db
     .prepare(`SELECT ${itemColumns} FROM items WHERE owner_id = ? ORDER BY name COLLATE NOCASE, id`)
@@ -182,9 +197,9 @@ export async function openPhoto(env: Env, owner: Person, id: string) {
 
 /**
  * Keeps the current photo unless the entry has another one, which then replaces it. Returns false and changes nothing
- * if the item no longer has the number of pieces that its owner saw, because an old form would undo a split.
+ * if the item has changed since the form was opened, because the form would undo that change.
  */
-export async function editItem(env: Env, owner: Person, id: string, entry: ItemEntry, counted: number) {
+export async function editItem(env: Env, owner: Person, id: string, entry: ItemEntry, { seen, change }: Change) {
   let isSaved = false;
   await savePhoto(env, entry.photo, async (photoKey) => {
     // One transaction, so that saving twice at once leaves no replaced photo behind.
@@ -192,10 +207,10 @@ export async function editItem(env: Env, owner: Person, id: string, entry: ItemE
       env.DB.prepare("SELECT photo_key AS photoKey FROM items WHERE id = ? AND owner_id = ?").bind(id, owner.id),
       env.DB.prepare(
         `UPDATE items SET name = ?, count = ?, weight_grams = ?, distinction = ?, condition = ?, holder_id = ?, location = ?,
-           photo_key = coalesce(?, photo_key)
-         WHERE id = ? AND owner_id = ? AND count IN (?, ?)`,
-        // Sending the form twice finds the new count the second time.
-      ).bind(...editableColumns(owner, entry), photoKey, id, owner.id, counted, entry.count),
+           photo_key = coalesce(?, photo_key), last_change = ?
+         WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)`,
+        // Sending the form twice finds its own change the second time.
+      ).bind(...editableColumns(owner, entry), photoKey, change, id, owner.id, seen, change),
     ]);
     isSaved = update.meta.changes > 0;
     return isSaved ? photoKey && before.results[0].photoKey : photoKey;
@@ -214,7 +229,7 @@ export async function splitItem(env: Env, owner: Person, id: string, entry: Spli
     // changes() makes the insert depend on whether the update took the pieces away.
     const [, split] = await env.DB.batch([
       env.DB.prepare(
-        `UPDATE items SET count = count - ?1
+        `UPDATE items SET count = count - ?1, last_change = ?4
          WHERE id = ?2 AND owner_id = ?3 AND count > ?1 AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
       ).bind(entry.pieces, id, owner.id, entry.newId),
       env.DB.prepare(

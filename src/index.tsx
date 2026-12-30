@@ -12,6 +12,7 @@ import {
   confirmSighting,
   editItem,
   findItem,
+  isChange,
   isNewId,
   listItems,
   openPhoto,
@@ -120,14 +121,15 @@ app.post("/items/:id", async (c) => {
   if ("problem" in entry) {
     return c.html(<ItemPage person={c.var.person} item={item} typed={form} problem={entry.problem} />, 400);
   }
-  if (await editItem(c.env, c.var.person, item.id, entry, Number(form.counted))) {
+  if (isChange(form) && (await editItem(c.env, c.var.person, item.id, entry, form))) {
     return c.redirect(`/items/${item.id}`, 303);
   }
   const current = (await findItem(c.env.DB, c.var.person, item.id))!; // Nothing removes items.
-  const problem = `The count changed to ${current.count} since you opened this page. Check it and save again.`;
-  const count = current.count.toString();
-  const typed = { ...form, count, counted: count };
-  return c.html(<ItemPage person={c.var.person} item={current} typed={typed} problem={problem} />, 409);
+  // What was typed is not filled in again, because the other fields would undo the newer change.
+  const problem =
+    "Nothing was saved, because the item changed after you opened this page. You see it as it is now. " +
+    "Make your change again, and choose a new photo again if you had one.";
+  return c.html(<ItemPage person={c.var.person} item={current} problem={problem} />, 409);
 });
 
 app.post("/items/:id/split", async (c) => {

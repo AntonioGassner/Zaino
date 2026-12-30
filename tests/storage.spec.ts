@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { alter, type App } from "./support/app.ts";
-import { addItemDirectly, bluePhoto, expect, itemEntry, openAddForm, redPhoto, test } from "./support/test.ts";
+import { addItemDirectly, bluePhoto, expect, itemEntry, openAddForm, openForm, redPhoto, test } from "./support/test.ts";
 
 const entry = (photo: typeof redPhoto) => ({ ...itemEntry(), photo });
 
@@ -13,7 +13,7 @@ test("a photo that was replaced or came with a repeated add form is not kept", a
   const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const stored = storedPhotos(app);
 
-  await ada.post(lamp, { multipart: entry(bluePhoto) });
+  await ada.post(lamp, { multipart: { ...(await openForm(ada, lamp)), ...entry(bluePhoto) } });
   await expect.poll(() => storedPhotos(app)).toBe(stored);
 
   const form = await openAddForm(ada);
@@ -29,7 +29,7 @@ test("a failure of the photo storage is logged with its cause and nothing privat
   const log = () => app.log().slice(earlier);
 
   alter(app, "r2/miniflare-R2BucketObject", "CREATE TRIGGER full BEFORE INSERT ON _mf_objects BEGIN SELECT RAISE(ABORT, 'full'); END");
-  expect((await ada.post(lamp, { multipart: entry(bluePhoto) })).status()).toBe(500);
+  expect((await ada.post(lamp, { multipart: { ...(await openForm(ada, lamp)), ...entry(bluePhoto) } })).status()).toBe(500);
   alter(app, "r2/miniflare-R2BucketObject", "DROP TRIGGER full");
   await expect.poll(log).toContain("put: Unspecified error (0)");
   expect(await (await ada.get(`${lamp}/photo`)).body()).toEqual(redPhoto.buffer);
@@ -44,8 +44,9 @@ test("when an item cannot be saved, its new photo is not kept and the current on
   const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const stored = storedPhotos(app);
   const added = { ...(await openAddForm(ada)), ...entry(bluePhoto) };
+  const edited = { ...(await openForm(ada, lamp)), ...entry(bluePhoto) };
 
-  for (const [action, path, multipart] of [["UPDATE", lamp, entry(bluePhoto)], ["INSERT", "/items", added]] as const) {
+  for (const [action, path, multipart] of [["UPDATE", lamp, edited], ["INSERT", "/items", added]] as const) {
     alter(app, "d1/miniflare-D1DatabaseObject", `CREATE TRIGGER broken BEFORE ${action} ON items BEGIN SELECT RAISE(ABORT, 'broken'); END`);
     expect((await ada.post(path, { multipart })).status()).toBe(500);
     alter(app, "d1/miniflare-D1DatabaseObject", "DROP TRIGGER broken");
@@ -60,7 +61,7 @@ test("a saved change is not reported as a failure when the old photo cannot be r
   const earlier = app.log().length;
   alter(app, "r2/miniflare-R2BucketObject", "CREATE TRIGGER stuck BEFORE DELETE ON _mf_objects BEGIN SELECT RAISE(ABORT, 'stuck'); END");
 
-  const saved = await ada.post(lamp, { multipart: { ...entry(bluePhoto), weight: "100" } });
+  const saved = await ada.post(lamp, { multipart: { ...(await openForm(ada, lamp)), ...entry(bluePhoto), weight: "100" } });
 
   alter(app, "r2/miniflare-R2BucketObject", "DROP TRIGGER stuck");
   expect(saved.status()).toBe(200);

@@ -1,5 +1,5 @@
 import { alter, type App } from "./support/app.ts";
-import { addItem, addItemDirectly, expect, fact, itemEntry, signIn, test } from "./support/test.ts";
+import { addItem, addItemDirectly, expect, fact, itemEntry, openForm, signIn, test } from "./support/test.ts";
 
 /** Makes every confirmed sighting so far one of 5 March 2026. */
 function backdateSightings(app: App) {
@@ -39,7 +39,7 @@ test("availability is only certain when the facts it depends on are known", asyn
     [{ ...known, condition: "spoiled" }, "Unavailable"],
     [{ condition: "broken" }, "Unavailable"],
   ] as const) {
-    const page = await (await ada.post(drill, { form: itemEntry(facts) })).text();
+    const page = await (await ada.post(drill, { form: { ...(await openForm(ada, drill)), ...itemEntry(facts) } })).text();
     expect(page).toContain(`<dt>Availability</dt><dd>${availability}</dd>`);
   }
 });
@@ -89,7 +89,7 @@ test("marking a drill broken makes it unavailable and changes no other fact", as
   expect(before).toMatchObject({ Owner: "Ada", "Last recorded holder": "Ada", Location: "Example shed", Condition: "Good", Availability: "Available" });
   expect(before["Last checked"]).toContain("2026-03-05");
 
-  await ada.post(drill, { form: itemEntry({ ...known, condition: "broken" }) });
+  await ada.post(drill, { form: { ...(await openForm(ada, drill)), ...itemEntry({ ...known, condition: "broken" }) } });
 
   expect(await facts()).toEqual({ ...before, Condition: "Broken", Availability: "Unavailable" });
 });
