@@ -59,7 +59,7 @@ interface Records {
 export function recordCalls({ space, item, kit, note }: Records, version = ""): [tool: string, input: Record<string, unknown>][] {
   const jpeg = redPhoto.buffer.toString("base64");
   return [
-    ...["list_items", "list_kits", "list_notes"].map((tool): [string, object] => [tool, { space }]),
+    ...["list_items", "list_kits", "list_notes"].map((tool): [string, Record<string, unknown>] => [tool, { space }]),
     ["read_item", { item }],
     ["read_photo", { item }],
     ["read_kit", { kit }],
@@ -73,7 +73,7 @@ export function recordCalls({ space, item, kit, note }: Records, version = ""): 
     ["update_kit", { kit, version, name: "Taken", items: [] }],
     ["add_note", { space, lender: "Taken", gear: "Taken" }],
     ["update_note", { note, version, lender: "Taken", gear: "Taken" }],
-  ] as [string, Record<string, unknown>][];
+  ];
 }
 
 async function callTool(agent: Client, name: string, input: Record<string, unknown>) {

@@ -91,7 +91,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
         return { content: [{ type: "text", text: JSON.stringify(answer) }] };
       } catch (error) {
         if (error instanceof Refused) throw error;
-        console.error(describeFailure(error as Error));
+        console.error(describeFailure(error as Error)); // Neither Zaino nor its libraries throw anything else.
         // The message can quote what the agent sent.
         throw new Refused("Something went wrong. Read the record again before you retry.");
       }

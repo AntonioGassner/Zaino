@@ -108,8 +108,8 @@ export async function listMembers(db: D1Database, space: Space) {
 /** What an administrator entered to give someone access, or what they need to correct. */
 export function readGrant(form: Record<string, unknown>): Omit<Member, "name"> | { problem: string } {
   const id = typeof form.person === "string" ? form.person.trim() : "";
-  if (form.role !== "administrator" && form.role !== "contributor") return { problem: "Choose one of the listed roles." };
-  return { id, role: form.role };
+  const role = sharedRoles.find((known) => known === form.role);
+  return role ? { id, role } : { problem: "Choose one of the listed roles." };
 }
 
 export const nobodyHasCode = "Nobody here has this code. Ask the person to copy it from their own page.";
