@@ -122,6 +122,32 @@ test("Bo hands Ada's lamp to Cy, who then has to return it, and neither Ada's ol
   expect(await (await ada.get(lamp)).text()).toMatch(/holder<\/dt><dd>Ada<.*Availability<\/dt><dd>Available</s);
 });
 
+test("Bo cannot hand the lamp over with the page from before Cy gave it back, and then gives it to Fay, who has no account", async ({
+  ada,
+  bo,
+  cy,
+  dia,
+}) => {
+  const lamp = await addItemDirectly(ada, { name: "Example lamp" });
+  const loan = await lendDirectly(ada, lamp, { person: await personalCode(bo) });
+  const older = { ...(await openForm(bo, loan)), person: await personalCode(dia), name: "" };
+  for (const [holder, next] of [[bo, cy], [cy, bo]]) {
+    const form = { ...(await openForm(holder, loan)), person: await personalCode(next), name: "" };
+    expect((await holder.post(`${loan}/handover`, { form })).status()).toBe(200);
+  }
+
+  const conflict = await bo.post(`${loan}/handover`, { form: older });
+  expect(conflict.status()).toBe(409);
+  expect(await conflict.text()).toContain("Nothing was saved, because the loan changed after you opened this page.");
+  expect(await (await ada.get(lamp)).text()).toContain("<dt>Last recorded holder</dt><dd>Bo</dd>");
+  expect((await dia.get(loan)).status()).toBe(404);
+
+  const form = { ...(await openForm(bo, loan)), person: "", name: "Fay" };
+  expect((await bo.post(`${loan}/handover`, { form })).status()).toBe(200);
+  expect((await bo.get(loan)).status()).toBe(404);
+  expect(await (await ada.get(lamp)).text()).toMatch(/holder<\/dt><dd>Fay<.*Record return from Fay/s);
+});
+
 test("sending one form of a loan twice does it once, also when it ends the sender's access", async ({ ada, bo, cy }) => {
   const slings = await addItemDirectly(ada, { name: "Example sling", count: "5" });
   const [bosCode, cysCode] = [await personalCode(bo), await personalCode(cy)];

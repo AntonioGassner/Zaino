@@ -106,7 +106,7 @@ test("Bo's agent hands Ada's lamp to Cy, and neither side can undo that with an 
   expect(await use(adas, "read_item", { item: lamp })).toMatchObject({ holder: "Ada", onHand: 1, loans: [] });
 });
 
-test("Ada's agent records loans with people who have no account, and never lends more than she has", async ({ app, ada }) => {
+test("Ada's agent records loans with people who have no account, and never lends more than she has", async ({ app, ada, bo }) => {
   const known = { name: "Example sling", count: "6", weight: "50" };
   const item = idOf(await addItemDirectly(ada, known));
   const agent = await clientOf(app, ada);
@@ -130,6 +130,10 @@ test("Ada's agent records loans with people who have no account, and never lends
   expect(await refusal(agent, "hand_over", { loan: rope.id, version: "", name: "Fay" })).toContain("nobody could see this loan any more");
   await use(agent, "return_loan", { loan: rope.id, version: "" });
   expect(await use(agent, "list_borrowed")).toEqual([]);
+
+  const loan = idOf(await lendDirectly(ada, `/items/${item}`, { person: await personalCode(bo) }));
+  await use(await clientOf(app, bo), "hand_over", { loan, version: "", name: "Fay" });
+  expect(await use(agent, "list_lent", { space })).toMatchObject([{ holder: "Fay", gear: [{ id: loan }] }]);
 });
 
 test("the club's agents see who has its gear, and a holder's agent keeps only that gear without access", async ({ app, ada, bo, cy, dia }) => {
