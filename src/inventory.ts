@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { describeFailure } from "./failures";
+import { describeFailure, LoggableFailure } from "./failures";
 import { isJpeg } from "./jpeg";
 import type { Person } from "./sessions";
 
@@ -89,6 +89,20 @@ export async function addItem(env: Env, owner: Person, id: string, { name, weigh
 /** null when the item does not exist or belongs to someone else. */
 export async function findItem(db: D1Database, owner: Person, id: string) {
   return db.prepare(`SELECT ${itemColumns} FROM items WHERE id = ? AND owner_id = ?`).bind(id, owner.id).first<Item>();
+}
+
+/** null when there is no such item, it belongs to someone else or it has no photo. */
+export async function openPhoto(env: Env, owner: Person, id: string) {
+  let missing: string | undefined;
+  for (;;) {
+    const item = await findItem(env.DB, owner, id);
+    if (!item?.photoKey) return null;
+    if (item.photoKey === missing) throw new LoggableFailure("The item's photo is missing from storage");
+    const photo = await env.PHOTOS.get(item.photoKey);
+    if (photo) return photo;
+    // Someone may have replaced the photo since the item was read, so look for the new one.
+    missing = item.photoKey;
+  }
 }
 
 /** Keeps the current photo unless the entry has another one, which then replaces it. */

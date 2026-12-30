@@ -5,9 +5,9 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
 import type { Env } from "./env";
-import { describeFailure, LoggableFailure } from "./failures";
+import { describeFailure } from "./failures";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
-import { addItem, editItem, findItem, isItemId, listItems, readItemEntry, withoutPhoto } from "./inventory";
+import { addItem, editItem, findItem, isItemId, listItems, openPhoto, readItemEntry, withoutPhoto } from "./inventory";
 import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage, WithoutPhotoPage } from "./pages";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
 
@@ -81,10 +81,8 @@ app.get("/items/:id", async (c) => {
 app.get("/items/:id/photo", async (c) => {
   // A tab with only the image could not stop showing it when someone else signs in. The item's page does.
   if (c.req.header("Sec-Fetch-Dest") === "document") return c.redirect(`/items/${c.req.param("id")}`, 303);
-  const item = await findItem(c.env.DB, c.var.person, c.req.param("id"));
-  if (!item?.photoKey) return c.notFound();
-  const photo = await c.env.PHOTOS.get(item.photoKey);
-  if (!photo) throw new LoggableFailure("The item's photo is missing from storage");
+  const photo = await openPhoto(c.env, c.var.person, c.req.param("id"));
+  if (!photo) return c.notFound();
   return c.body(photo.body, 200, { "Content-Type": "image/jpeg" });
 });
 
