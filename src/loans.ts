@@ -1,4 +1,4 @@
-import { highestCount, lentPieces, longestText, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
+import { highestCount, holderKey, lentPieces, longestText, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
 import type { Person } from "./sessions";
 import { listSharedSpaces, nobodyHasCode, personalSpace, type Space } from "./spaces";
 
@@ -76,8 +76,7 @@ export async function listSides(db: D1Database, person: Person, id: string) {
 /** The loans of these items by who has the gear, in the order of their names. */
 export function groupByHolder(items: Item[]) {
   const loans = items.flatMap((item) => item.loans.map((loan) => ({ item, loan })));
-  // Two people with an account can have the same name.
-  const groups = Map.groupBy(loans, ({ loan }) => loan.holderId ?? `without an account: ${loan.holder}`);
+  const groups = Map.groupBy(loans, ({ loan }) => holderKey(loan));
   return [...groups.values()]
     .map((lent) => ({ holder: lent[0].loan.holder, lent }))
     .sort((one, other) => one.holder.localeCompare(other.holder));

@@ -184,7 +184,7 @@ export async function listItems(db: D1Database, owner: Space) {
   return results.map(readRow);
 }
 
-export function lentCount({ loans }: Item) {
+export function lentCount({ loans }: Pick<Item, "loans">) {
   return loans.reduce((total, { count }) => total + count, 0);
 }
 
@@ -199,10 +199,14 @@ export function countProblem(item: Item, count: number) {
   return count < lent ? `${lent} ${lent === 1 ? "piece is" : "pieces are"} lent, so the count cannot be lower than that.` : null;
 }
 
+/** What the loans of one holder have in common. Two people with an account can have the same name. */
+export const holderKey = ({ holderId, holder }: Loan) => holderId ?? `without an account: ${holder}`;
+
 /** The name of the last recorded holder, or how many pieces each one has. null when it is unknown. */
 export function holderOf(item: Item) {
   const kept = onHand(item) > 0 ? [{ holder: item.holder, count: onHand(item) }] : [];
-  const shares = [...kept, ...item.loans];
+  const lent = [...Map.groupBy(item.loans, holderKey).values()].map((loans) => ({ holder: loans[0].holder, count: lentCount({ loans }) }));
+  const shares = [...kept, ...lent];
   if (shares.length === 1) return shares[0].holder;
   return shares.map(({ holder, count }) => `${holder ?? "Unknown"}: ${count}`).join(", ");
 }

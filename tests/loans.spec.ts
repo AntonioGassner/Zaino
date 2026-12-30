@@ -145,6 +145,20 @@ test("sending one form of a loan twice does it once, also when it ends the sende
   expect(await (await ada.get(slings)).text()).toContain("<dt>Count</dt><dd>5</dd>");
 });
 
+test("someone with two loans of one item is one holder of all their pieces", async ({ ada, bo }) => {
+  const slings = await addItemDirectly(ada, { name: "Example sling", count: "8", holder: "owner" });
+  const person = await personalCode(bo);
+  const holder = async () => (await (await ada.get(slings)).text()).match(/holder<\/dt><dd>(.*?)</)![1];
+
+  for (const pieces of ["2", "1"]) await lendDirectly(ada, slings, { person }, pieces);
+  for (const pieces of ["1", "1"]) await lendDirectly(ada, slings, { name: "Fay" }, pieces);
+  expect(await holder()).toBe("Ada: 3, Bo: 3, Fay: 2");
+
+  const rope = await addItemDirectly(ada, { name: "Example rope", count: "2" });
+  for (const pieces of ["1", "1"]) await lendDirectly(ada, rope, { person }, pieces);
+  expect(await (await ada.get(rope)).text()).toContain("<dt>Last recorded holder</dt><dd>Bo</dd>");
+});
+
 test("Ada lends to Fay, who has no account, and records the return herself", async ({ page }) => {
   await signIn(page, "Ada");
   await addItem(page, "Example stove", { weight: "400" });
