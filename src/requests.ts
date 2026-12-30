@@ -1,16 +1,16 @@
-import { correctOwner, findItem, type Item } from "./inventory";
+import { correctOwner, findItems, type Item } from "./inventory";
 import type { Person } from "./sessions";
 import {
-  findCandidate,
-  findOwner,
-  findSpace,
+  findCandidates,
   grantAccess,
   hasAccess,
-  listAdministeredAssociations,
+  isAdministeredAssociation,
+  listSharedSpaces,
   needsAdministrator,
   nobodyHasCode,
   nothingToSee,
   onlyAdministrators,
+  personalSpace,
   revokeAccess,
   type Candidate,
   type SharedRole,
@@ -38,7 +38,7 @@ export type OpenRequest = OpenChange & { id: string; agent: string };
 
 /** Leaves the change for the person to confirm. Asking for the same change again adds nothing. */
 export async function requestChange(db: D1Database, person: Person, agentId: string, change: SensitiveChange) {
-  const open = await openChange(db, person, change);
+  const [open] = await openChanges(db, person, [change]);
   if ("problem" in open) return open;
   await db
     .prepare("INSERT INTO agent_requests (id, agent_id, change) VALUES (?, ?, ?) ON CONFLICT (agent_id, change) DO NOTHING")
@@ -56,7 +56,7 @@ export async function listRequests(db: D1Database, person: Person): Promise<Open
     )
     .bind(person.id)
     .all<{ id: string; agent: string; change: string }>();
-  const changes = await Promise.all(results.map(({ change }) => openChange(db, person, JSON.parse(change))));
+  const changes = await openChanges(db, person, results.map(({ change }) => JSON.parse(change)));
   const requests = results.flatMap(({ id, agent }, index) => {
     const open = changes[index];
     return "problem" in open ? [] : [{ id, agent, ...open }];
@@ -84,7 +84,7 @@ export async function takeRequest(db: D1Database, person: Person, id: string) {
 }
 
 async function carryOut(db: D1Database, person: Person, id: string, change: SensitiveChange) {
-  const open = await openChange(db, person, change);
+  const [open] = await openChanges(db, person, [change]);
   if ("problem" in open) return open;
   if (open.kind === "owner") {
     const { item, owner, right } = open;
@@ -100,22 +100,36 @@ async function carryOut(db: D1Database, person: Person, id: string, change: Sens
   return (await hasAccess(db, space, candidate.id)) ? { problem: needsAdministrator(space) } : null;
 }
 
-/** Finds the records of the change, or says why the person cannot make it now. */
-async function openChange(db: D1Database, person: Person, change: SensitiveChange): Promise<OpenChange | { problem: string }> {
+/** Finds the records of each change, or says why the person cannot make it now. */
+async function openChanges(db: D1Database, person: Person, changes: SensitiveChange[]) {
+  const spaces = [personalSpace(person), ...(await listSharedSpaces(db, person))];
+  const [items, candidates] = await Promise.all([
+    findItems(db, spaces, changes.flatMap((change) => (change.kind === "owner" ? change.item : []))),
+    findCandidates(db, changes.filter((change) => change.kind !== "owner")),
+  ]);
+  return changes.map((change) => openChange(change, spaces, items, candidates));
+}
+
+function openChange(
+  change: SensitiveChange,
+  spaces: Space[],
+  items: Awaited<ReturnType<typeof findItems>>,
+  candidates: Candidate[],
+): OpenChange | { problem: string } {
   if (change.kind === "owner") {
-    const owner = await findOwner(db, person, "items", change.item);
-    const item = owner && (await findItem(db, owner, change.item));
-    if (!item) return { problem: nothingToSee };
+    const item = items.find(({ id }) => id === change.item);
+    const owner = spaces.find(({ id }) => id === item?.ownerId);
+    if (!item || !owner) return { problem: nothingToSee };
     if (owner.role !== "administrator") return { problem: onlyAdministrators };
-    const right = (await listAdministeredAssociations(db, person)).find(({ id }) => id === change.owner && id !== owner.id);
+    const right = spaces.find((space) => isAdministeredAssociation(space) && space.id === change.owner && space !== owner);
     // The same answer whether or not there is such an owner.
     if (!right) return { problem: "Choose another association that you administer." };
     return item.lastChange === change.version ? { kind: "owner", item, owner, right } : { problem: itemChanged };
   }
-  const space = await findSpace(db, person, change.space);
+  const space = spaces.find(({ id }) => id === change.space);
   if (!space) return { problem: nothingToSee };
   if (space.role !== "administrator") return { problem: onlyAdministrators };
-  const candidate = await findCandidate(db, space, change.person);
+  const candidate = candidates.find(({ id, space }) => id === change.person && space === change.space);
   if (!candidate) return { problem: nobodyHasCode };
   if (change.kind === "grant") return { kind: "grant", space, candidate, role: change.role };
   return candidate.role ? { kind: "revoke", space, candidate } : { problem: "This person has no access that could be revoked." };

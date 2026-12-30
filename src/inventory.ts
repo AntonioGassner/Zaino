@@ -195,6 +195,18 @@ export async function findItem(db: D1Database, owner: Space, id: string) {
   return db.prepare(`SELECT ${itemColumns} FROM items WHERE id = ? AND owner_id = ?`).bind(id, owner.id).first<Item>();
 }
 
+/** The items with these identifiers in any of the owners' inventories. */
+export async function findItems(db: D1Database, owners: Space[], ids: string[]) {
+  const { results } = await db
+    .prepare(
+      `SELECT ${itemColumns}, owner_id AS ownerId FROM items
+       WHERE id IN (SELECT value FROM json_each(?)) AND owner_id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(JSON.stringify(ids), JSON.stringify(owners.map(({ id }) => id)))
+    .all<Item & { ownerId: string }>();
+  return results;
+}
+
 /** null when there is no such item, it belongs to someone else or it has no photo. */
 export async function openPhoto(env: Env, owner: Space, id: string) {
   let missing: string | undefined;

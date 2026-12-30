@@ -27,9 +27,10 @@ export async function listSharedSpaces(db: D1Database, person: Person) {
 }
 
 /** Between these the person can correct who owns an item. Private inventories stay out of it, also their own. */
+export const isAdministeredAssociation = ({ kind, role }: Space) => kind === "association" && role === "administrator";
+
 export async function listAdministeredAssociations(db: D1Database, person: Person) {
-  const spaces = await listSharedSpaces(db, person);
-  return spaces.filter(({ kind, role }) => kind === "association" && role === "administrator");
+  return (await listSharedSpaces(db, person)).filter(isAdministeredAssociation);
 }
 
 /** null when the space does not exist or the person has no access to it. */
@@ -74,17 +75,23 @@ export interface Member {
   role: SharedRole;
 }
 
-/** Someone whom an administrator can name by their personal code. `role` is null while they have no access. */
+/** Someone whom an administrator of the space can name by their personal code. `role` is null while they have no access. */
 export interface Candidate extends Omit<Member, "role"> {
+  space: string;
   role: SharedRole | null;
 }
 
-/** null when nobody has this code. */
-export async function findCandidate(db: D1Database, space: Space, id: string) {
-  return db
-    .prepare("SELECT id, name, role FROM people LEFT JOIN access ON person_id = id AND space_id = ? WHERE id = ?")
-    .bind(space.id, id)
-    .first<Candidate>();
+/** Whom the pairs of a space and a personal code name, without those that nobody has. */
+export async function findCandidates(db: D1Database, pairs: { space: string; person: string }[]) {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT value ->> 'space' AS space, people.id, name, role FROM json_each(?)
+       JOIN people ON people.id = value ->> 'person'
+       LEFT JOIN access ON person_id = people.id AND space_id = value ->> 'space'`,
+    )
+    .bind(JSON.stringify(pairs))
+    .all<Candidate>();
+  return results;
 }
 
 export async function listMembers(db: D1Database, space: Space) {
