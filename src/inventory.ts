@@ -148,14 +148,15 @@ function readRow<Row extends ItemRow>(row: Row) {
 export const awayPieces = `((SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)
   + (SELECT coalesce(sum(deposits.count), 0) FROM deposits WHERE item_id = items.id))`;
 
-/** Ends the permissions to deposit more of the item's pieces than are on hand now, so that they do not come back with the pieces. */
-export function endPermissions(db: D1Database, itemId: string) {
+/** Ends the permissions to deposit more of an item's pieces than are on hand now, so that they do not come back with the pieces. */
+export function endPermissions(db: D1Database, ...itemIds: string[]) {
   return db
     .prepare(
       `DELETE FROM deposit_permissions
-       WHERE item_id = ?1 AND loan_id IS NULL AND count > (SELECT items.count - ${awayPieces} FROM items WHERE items.id = ?1)`,
+       WHERE item_id IN (SELECT value FROM json_each(?)) AND loan_id IS NULL
+         AND count > (SELECT items.count - ${awayPieces} FROM items WHERE items.id = deposit_permissions.item_id)`,
     )
-    .bind(itemId);
+    .bind(JSON.stringify(itemIds));
 }
 
 /** The usable content of an item form for this owner, or what its sender needs to correct. */

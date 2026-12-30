@@ -365,7 +365,7 @@ export async function applyImport(db: D1Database, { id, space, state }: OpenImpo
          FROM json_each(?3) WHERE items.id = value ->> 'id' AND ${isApplied}`,
       )
       .bind(id, crypto.randomUUID(), JSON.stringify(changed)),
-    ...changed.filter(({ count }) => count !== undefined).map((item) => endPermissions(db, item.id)),
+    endPermissions(db, ...changed.map(({ id }) => id)),
     db
       .prepare(
         `INSERT INTO imported_rows (space_id, row_key, item_id) SELECT ?2, value ->> 'key', value ->> 'item'
