@@ -50,13 +50,18 @@ app.use("/items/*", async (c, next) => {
   await next();
 });
 
-app.get("/items/new", (c) => c.html(<NewItemPage />));
+app.get("/items/new", (c) => c.html(<NewItemPage person={c.var.person} />));
 
 app.post("/items", async (c) => {
+  const { person } = c.var;
   const form = await c.req.parseBody();
+  // Someone else may have signed in since the form was opened, and must not receive its item.
+  if (form.owner !== person.id) {
+    return c.html(<MessagePage title="Nothing was saved" text="Open your inventory and add the item again." />, 409);
+  }
   const details = readItemDetails(form);
-  if ("problem" in details) return c.html(<NewItemPage typed={form} problem={details.problem} />, 400);
-  return c.redirect(`/items/${await addItem(c.env.DB, c.var.person, details)}`, 303);
+  if ("problem" in details) return c.html(<NewItemPage person={person} typed={form} problem={details.problem} />, 400);
+  return c.redirect(`/items/${await addItem(c.env.DB, person, details)}`, 303);
 });
 
 app.get("/items/:id", async (c) => {

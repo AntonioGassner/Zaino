@@ -1,8 +1,8 @@
-import { test as base, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test";
 import { initialize, startApp, temporaryState, type App } from "./app.ts";
 import { startProvider, type Flaw, type Person, type Provider } from "./provider.ts";
 
-export { expect } from "@playwright/test";
+export { expect };
 
 /** Each worker keeps one app and provider running. Each test gets an Ada and a Bo with empty inventories. */
 export const test = base.extend<{ newPeople: void; ada: APIRequestContext; bo: APIRequestContext }, { app: App; provider: Provider }>({
@@ -59,4 +59,17 @@ export async function signInDirectly(request: APIRequestContext, person: Person,
   choice.searchParams.set("person", person);
   if (flaw) choice.searchParams.set("flaw", flaw);
   return request.get(choice.href);
+}
+
+/** The hidden fields of a freshly opened add form. */
+export async function openAddForm(owner: APIRequestContext): Promise<Record<string, string>> {
+  const page = await (await owner.get("/items/new")).text();
+  return Object.fromEntries([...page.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(([, name, value]) => [name, value]));
+}
+
+/** Adds an item with direct requests and returns its path. */
+export async function addItemDirectly(owner: APIRequestContext, name: string, weight = "") {
+  const added = await owner.post("/items", { form: { ...(await openAddForm(owner)), name, weight } });
+  expect(added.status()).toBe(200);
+  return new URL(added.url()).pathname;
 }

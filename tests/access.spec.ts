@@ -1,6 +1,5 @@
-import type { APIRequestContext } from "@playwright/test";
 import { flaws } from "./support/provider.ts";
-import { expect, signInDirectly, test } from "./support/test.ts";
+import { addItemDirectly, expect, openAddForm, signInDirectly, test } from "./support/test.ts";
 
 for (const flaw of flaws) {
   test(`an identity for Ada with an invalid ${flaw} signs nobody in`, async ({ request }) => {
@@ -25,16 +24,9 @@ test("a sign-in the visitor did not start signs nobody in", async ({ request, pl
   await ada.dispose();
 });
 
-/** Adds an item with direct requests and returns its path. */
-async function addItem(owner: APIRequestContext, name: string, weight = "") {
-  const added = await owner.post("/items", { form: { name, weight } });
-  expect(added.status()).toBe(200);
-  return new URL(added.url()).pathname;
-}
-
 test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ ada, bo }) => {
-  const lamp = await addItem(ada, "Example lamp", "100");
-  await addItem(bo, "Example pot", "300");
+  const lamp = await addItemDirectly(ada, "Example lamp", "100");
+  await addItemDirectly(bo, "Example pot", "300");
 
   const inventory = await (await bo.get("/")).text();
   expect(inventory).toContain("Bo&#39;s inventory");
@@ -51,7 +43,7 @@ test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ 
 });
 
 test("a signed-out visitor cannot read or change an inventory", async ({ ada, request, app }) => {
-  const lamp = await addItem(ada, "Example lamp");
+  const lamp = await addItemDirectly(ada, "Example lamp");
   const headers = { origin: app.url, cookie: "__Host-session=guess", "x-user": "Ada" };
   const form = { name: "Taken", weight: "", owner: "Ada" };
 
@@ -72,17 +64,30 @@ test("a signed-out visitor cannot read or change an inventory", async ({ ada, re
 });
 
 test("a supplied identity does not make Bo act as Ada", async ({ ada, bo }) => {
-  await addItem(ada, "Example lamp");
-  const claims = { person: "Ada", owner: "Ada", owner_id: "Ada", name: "Bo's pot", weight: "" };
+  await addItemDirectly(ada, "Example lamp");
+  const claims = { person: "Ada", owner_id: "Ada", name: "Bo's pot", weight: "" };
 
-  await bo.post("/items?person=Ada&owner=Ada", { form: claims, headers: { "x-user": "Ada" } });
+  await bo.post("/items?person=Ada&owner=Ada", {
+    form: { ...(await openAddForm(bo)), ...claims },
+    headers: { "x-user": "Ada" },
+  });
 
   expect(await (await bo.get("/?person=Ada")).text()).toMatch(/Bo&#39;s inventory.*Bo&#39;s pot/s);
   expect(await (await ada.get("/")).text()).not.toContain("Bo&#39;s pot");
 });
 
+test("an add form that Ada opened saves nothing once Bo is signed in", async ({ ada, bo }) => {
+  const adasForm = { ...(await openAddForm(ada)), name: "Example lamp", weight: "100" };
+
+  const answer = await bo.post("/items", { form: adasForm });
+
+  expect(answer.status()).toBe(409);
+  expect(await answer.text()).not.toMatch(/Ada|Example lamp|100/);
+  for (const person of [ada, bo]) expect(await (await person.get("/")).text()).toContain("No items yet");
+});
+
 test("another website cannot change Ada's lamp through her browser", async ({ ada }) => {
-  const lamp = await addItem(ada, "Example lamp");
+  const lamp = await addItemDirectly(ada, "Example lamp");
 
   const change = await ada.post(lamp, { form: { name: "Taken", weight: "" }, headers: { origin: "https://example.com" } });
 
@@ -91,7 +96,7 @@ test("another website cannot change Ada's lamp through her browser", async ({ ad
 });
 
 test("an item without a name or with an impossible weight is not saved", async ({ ada }) => {
-  const lamp = await addItem(ada, "Example lamp", "100");
+  const lamp = await addItemDirectly(ada, "Example lamp", "100");
   const mistakes: Record<string, string>[] = [
     { name: " ", weight: "100" },
     { name: "x".repeat(201), weight: "100" },
@@ -104,7 +109,7 @@ test("an item without a name or with an impossible weight is not saved", async (
 
   for (const form of mistakes) {
     expect((await ada.post(lamp, { form })).status()).toBe(400);
-    expect((await ada.post("/items", { form })).status()).toBe(400);
+    expect((await ada.post("/items", { form: { ...(await openAddForm(ada)), ...form } })).status()).toBe(400);
   }
 
   expect(await (await ada.get("/")).text()).toContain("100 g known, 0 weights missing");
@@ -116,7 +121,7 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   request,
   app,
 }) => {
-  const lamp = await addItem(ada, "Example lamp");
+  const lamp = await addItemDirectly(ada, "Example lamp");
   const refusedSignIn = await signInDirectly(request, "Ada", "signature");
   await bo.post(lamp, { form: { name: "Bo's attempt", weight: "" } });
   await ada.post(lamp, { form: { name: "Ada's mistake", weight: "none" } });

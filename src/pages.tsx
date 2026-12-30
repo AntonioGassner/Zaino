@@ -85,12 +85,15 @@ export function InventoryPage({ person, items }: { person: Person; items: Item[]
   );
 }
 
-export function NewItemPage({ typed, problem }: { typed?: TypedItem; problem?: string }) {
+export function NewItemPage(props: { person: Person; typed?: TypedItem; problem?: string }) {
+  const { person, typed, problem } = props;
   return (
     <Page title="Add an item">
       <InventoryLink />
       <h1>Add an item</h1>
-      <ItemForm action="/items" typed={typed} problem={problem} button="Add item" />
+      <ItemForm action="/items" typed={typed} problem={problem} button="Add item">
+        <input type="hidden" name="owner" value={person.id} />
+      </ItemForm>
     </Page>
   );
 }
@@ -128,10 +131,11 @@ interface TypedItem {
   weight?: unknown;
 }
 
-function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; button: string }) {
-  const { action, typed, problem, button } = props;
+function ItemForm(props: { action: string; typed?: TypedItem; problem?: string; button: string; children?: Child }) {
+  const { action, typed, problem, button, children } = props;
   return (
     <form method="post" action={action}>
+      {children}
       {problem && <p role="alert">{problem}</p>}
       <label>
         Name

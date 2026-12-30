@@ -1,5 +1,5 @@
 import { initialize, startApp, temporaryState } from "./support/app.ts";
-import { expect, signInDirectly, test } from "./support/test.ts";
+import { addItemDirectly, expect, signInDirectly, test } from "./support/test.ts";
 
 test("Ada reopens the same inventory after the app restarts", async ({ provider, playwright }) => {
   using state = temporaryState();
@@ -9,8 +9,7 @@ test("Ada reopens the same inventory after the app restarts", async ({ provider,
     await using app = await startApp(state.path, provider);
     const ada = await playwright.request.newContext({ baseURL: app.url, extraHTTPHeaders: { origin: app.url } });
     await signInDirectly(ada, "Ada");
-    const added = await ada.post("/items", { form: { name: "Example lamp", weight: "" } });
-    lamp = new URL(added.url()).pathname;
+    lamp = await addItemDirectly(ada, "Example lamp");
   }
 
   await using app = await startApp(state.path, provider);
