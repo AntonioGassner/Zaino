@@ -86,6 +86,25 @@ test("an add form that Ada opened saves nothing once Bo is signed in", async ({ 
   for (const person of [ada, bo]) expect(await (await person.get("/")).text()).toContain("No items yet");
 });
 
+test("sending one add form twice adds one item", async ({ ada }) => {
+  const form = { ...(await openAddForm(ada)), name: "Example lamp", weight: "100" };
+
+  const answers = [await ada.post("/items", { form }), await ada.post("/items", { form })];
+
+  for (const answer of answers) expect(await answer.text()).toContain("Example lamp");
+  expect(await (await ada.get("/")).text()).toContain("100 g known, 0 weights missing");
+});
+
+test("Bo cannot reuse the identifier of Ada's lamp for his own item", async ({ ada, bo }) => {
+  const lamp = await addItemDirectly(ada, "Example lamp", "100");
+  const form = { ...(await openAddForm(bo)), id: lamp.replace("/items/", ""), name: "Taken", weight: "1" };
+
+  expect((await bo.post("/items", { form })).status()).toBe(404);
+
+  expect(await (await ada.get(lamp)).text()).toMatch(/Example lamp.*Ada.*100 g/s);
+  expect(await (await bo.get("/")).text()).toContain("No items yet");
+});
+
 test("another website cannot change Ada's lamp through her browser", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, "Example lamp");
 

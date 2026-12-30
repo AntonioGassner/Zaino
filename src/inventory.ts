@@ -30,6 +30,11 @@ export function readItemDetails(form: Record<string, unknown>): ItemDetails | { 
   return { name, weightGrams };
 }
 
+/** Whether this is an identifier as the add form creates them. */
+export function isItemId(id: unknown): id is string {
+  return typeof id === "string" && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test(id);
+}
+
 export async function listItems(db: D1Database, owner: Person) {
   const { results } = await db
     .prepare(`SELECT ${itemColumns} FROM items WHERE owner_id = ? ORDER BY name COLLATE NOCASE, id`)
@@ -38,13 +43,12 @@ export async function listItems(db: D1Database, owner: Person) {
   return results;
 }
 
-export async function addItem(db: D1Database, owner: Person, { name, weightGrams }: ItemDetails) {
-  const id = crypto.randomUUID();
+/** Adding the same identifier again changes nothing, so a form that is sent twice adds one item. */
+export async function addItem(db: D1Database, owner: Person, id: string, { name, weightGrams }: ItemDetails) {
   await db
-    .prepare("INSERT INTO items (id, owner_id, name, weight_grams) VALUES (?, ?, ?, ?)")
+    .prepare("INSERT INTO items (id, owner_id, name, weight_grams) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
     .bind(id, owner.id, name, weightGrams)
     .run();
-  return id;
 }
 
 /** null when the item does not exist or belongs to someone else. */

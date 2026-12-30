@@ -93,6 +93,7 @@ export function NewItemPage(props: { person: Person; typed?: TypedItem; problem?
       <h1>Add an item</h1>
       <ItemForm action="/items" typed={typed} problem={problem} button="Add item">
         <input type="hidden" name="owner" value={person.id} />
+        <input type="hidden" name="id" value={crypto.randomUUID()} />
       </ItemForm>
     </Page>
   );

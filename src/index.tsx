@@ -6,7 +6,7 @@ import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
 import type { Env } from "./env";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
-import { addItem, editItem, findItem, listItems, readItemDetails } from "./inventory";
+import { addItem, editItem, findItem, isItemId, listItems, readItemDetails } from "./inventory";
 import { InventoryPage, ItemPage, MessagePage, NewItemPage, SignInRefusedPage, WelcomePage } from "./pages";
 import { closeSession, findSignedInPerson, openSession, sessionSeconds, type Person } from "./sessions";
 
@@ -56,12 +56,13 @@ app.post("/items", async (c) => {
   const { person } = c.var;
   const form = await c.req.parseBody();
   // Someone else may have signed in since the form was opened, and must not receive its item.
-  if (form.owner !== person.id) {
+  if (form.owner !== person.id || !isItemId(form.id)) {
     return c.html(<MessagePage title="Nothing was saved" text="Open your inventory and add the item again." />, 409);
   }
   const details = readItemDetails(form);
   if ("problem" in details) return c.html(<NewItemPage person={person} typed={form} problem={details.problem} />, 400);
-  return c.redirect(`/items/${await addItem(c.env.DB, person, details)}`, 303);
+  await addItem(c.env.DB, person, form.id, details);
+  return c.redirect(`/items/${form.id}`, 303);
 });
 
 app.get("/items/:id", async (c) => {
