@@ -12,6 +12,7 @@ import {
   openSplitForm,
   signIn,
   test,
+  withdrawDirectly,
 } from "./support/test.ts";
 
 test("Bo records a partly used canister with an estimate, and a measured amount later carries no estimate mark", async ({ page, bo }) => {
@@ -129,4 +130,21 @@ test("like supplies stay apart by owner, day and condition, and only a guess mar
   expect(await total()).toBe("5 full and 1 partly used, 1020 g, 1 amount missing");
   await leave(dia, stash, "2026-03-07", { ...partial, estimated: "on" });
   expect(await total()).toBe("5 full and 2 partly used, about 1120 g (estimate), 1 amount missing");
+});
+
+test("saving twice what is left in one of two canisters leaves the other one full, also after the first is taken", async ({ app, dia }) => {
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  const both = await leave(dia, stash, "2026-03-05", { ...full, count: "2" });
+  const form = { ...(await openForm(dia, both)), pieces: "1", fill: "partial", amount: "100", estimated: "on" };
+  const save = async () => new URL((await dia.post(`${both}/amount`, { form })).url()).pathname;
+  const opened = await save();
+  expect(opened).not.toBe(both);
+  expect(await save()).toBe(opened);
+  const total = async () => (await (await dia.get(stash)).text()).match(/<dt>Example canister<\/dt><dd>(.*?)</)![1];
+  expect(await total()).toBe("1 full and 1 partly used, about 330 g (estimate)");
+  expect(await suggested(dia, stash, { kind: "Example canister", fill: "full" })).toBe(both);
+
+  await withdrawDirectly(dia, opened);
+  await save();
+  expect(await total()).toBe("1 full, 230 g");
 });

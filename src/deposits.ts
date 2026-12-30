@@ -324,7 +324,8 @@ export async function changeStored(
   changes: Partial<State>,
   { seen, change }: Change,
 ) {
-  if (gear && pieces <= gear.count) {
+  // After the form split pieces off, its change is also the last one of the pieces it left alone.
+  if (gear && gear.lastChange !== change && pieces <= gear.count) {
     const { id, itemId, ownerId } = gear;
     const changed = { ...gear, ...changes };
     const isSame = (Object.keys(changes) as (keyof State)[]).every((fact) => changed[fact] === gear[fact]); // as in changeState()
