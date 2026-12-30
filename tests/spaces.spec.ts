@@ -177,10 +177,13 @@ test("a split or a sighting from a page opened before the item changed is refuse
   expect((await (await dia.get(club)).text()).match(/<li>/g)).toHaveLength(1);
 });
 
-test("Cy cannot manage access, items or kits of the club and the stash by direct request", async ({ app, bo, cy, dia }) => {
+test("Cy cannot manage access, items or kits of the club and the stash by direct request", async ({ app, ada, bo, cy, dia }) => {
   const club = await addSpace(app, "association", "Example Club", dia);
   const stash = await addSpace(app, "stash", "Example Stash", dia);
-  for (const space of [club, stash]) await giveAccess(dia, space, cy);
+  for (const space of [club, stash]) {
+    await giveAccess(dia, space, cy);
+    await giveAccess(dia, space, ada, "administrator");
+  }
   const ropes = await addItemDirectly(dia, { name: "Example rope", count: "2", location: "Example shed" }, redPhoto, club);
   const kit = await addKitDirectly(dia, "Example kit", [ropes], club);
   const before = await recordsOf(dia, [club, ropes, kit, `${club}/kits`, `${club}/access`, `${stash}/access`]);
@@ -191,6 +194,10 @@ test("Cy cannot manage access, items or kits of the club and the stash by direct
     for (const person of [bo, cy]) {
       const form = { person: await personalCode(person), role: "administrator" };
       expect((await cy.post(`${space}/access`, { form })).status()).toBe(403);
+    }
+    for (const person of [ada, cy, dia]) {
+      const form = { person: await personalCode(person) };
+      expect((await cy.post(`${space}/access/revoke`, { form })).status()).toBe(403);
     }
   }
   for (const [path, form] of [

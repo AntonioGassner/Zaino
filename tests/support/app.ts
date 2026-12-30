@@ -16,8 +16,8 @@ export function temporaryState() {
 }
 
 /** Creates the empty local database with `npm run db:init`. */
-export function initialize(state: string) {
-  const { status, output } = runScript("db:init", state);
+export function initialize(state: string, ...options: string[]) {
+  const { status, output } = runScript("db:init", state, ...options);
   if (status !== 0) throw new Error(`Initialization failed:\n${output}`);
 }
 
@@ -82,7 +82,7 @@ export async function startApp(state: string, provider: Provider, changes: NodeJ
 }
 
 /** Changes the local database, or the index of the photo bucket, while the app runs. */
-export function alter(app: App, store: "d1/miniflare-D1DatabaseObject" | "r2/miniflare-R2BucketObject", sql: string) {
+export function alter(app: Pick<App, "state">, store: "d1/miniflare-D1DatabaseObject" | "r2/miniflare-R2BucketObject", sql: string) {
   const directory = join(app.state, "v3", store);
   const file = readdirSync(directory).find((name) => /^[\da-f]{64}\.sqlite$/.test(name))!;
   const database = new DatabaseSync(join(directory, file));

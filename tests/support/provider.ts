@@ -24,6 +24,7 @@ export async function startProvider(port = 0) {
   const key = { ...(await exportJWK(signing.publicKey)), kid: "local", alg: "RS256", use: "sig" };
   const requests = new Map<string, URLSearchParams>();
   let generation = "";
+  const subjectOf = (person: string) => `${person}${generation}`;
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, issuer);
@@ -88,7 +89,7 @@ export async function startProvider(port = 0) {
         .setProtectedHeader({ alg: "RS256", kid: key.kid })
         .setIssuer(flaw === "issuer" ? "https://accounts.example.com" : issuer)
         .setAudience(flaw === "audience" ? "another-app" : exampleSettings.OIDC_CLIENT_ID!) // The example sets it.
-        .setSubject(`${person}${generation}`)
+        .setSubject(subjectOf(person))
         .setIssuedAt(flaw === "expiry" ? now - 7200 : now)
         .setExpirationTime(flaw === "expiry" ? now - 3600 : now + 3600)
         .sign(flaw === "signature" ? stranger.privateKey : signing.privateKey);
@@ -102,6 +103,8 @@ export async function startProvider(port = 0) {
   const issuer = `http://localhost:${(server.address() as AddressInfo).port}`;
   return {
     issuer,
+    /** How the app knows the person. */
+    subjectOf,
     /** From now on everyone is a person the app has never seen. */
     replacePeople() {
       generation = `-${randomUUID()}`;
