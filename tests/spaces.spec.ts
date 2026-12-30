@@ -14,6 +14,7 @@ import {
   expectColour,
   fact,
   giveAccess,
+  hiddenFields,
   itemEntry,
   openAddForm,
   openForm,
@@ -274,7 +275,10 @@ test("Dia corrects a mistaken owner between two clubs, and each inventory and ki
   expect((await cy.get(fins)).status()).toBe(404);
   expect((await cy.get(`${fins}/photo`)).status()).toBe(404);
   const itemId = fins.replace("/items/", "");
-  expect((await dia.post(kit, { form: { ...staleKit, name: "Example kit", "items[]": itemId } })).status()).toBe(400);
+  const refusedKit = await dia.post(kit, { form: { ...staleKit, name: "Example kit", "items[]": itemId } });
+  expect(refusedKit.status()).toBe(409);
+  expect(await refusedKit.text()).toContain("Nothing was saved, because the kit changed after you opened this page.");
+  expect(hiddenFields(await refusedKit.text()).seen).toBe((await openForm(dia, kit)).seen);
   expect((await dia.post(kit, { form: { ...staleKit, name: "Example kit" } })).status()).toBe(409);
   expect((await dia.post(fins, { form: { ...staleItem, ...itemEntry({ name: "Changed" }) } })).status()).toBe(409);
 });

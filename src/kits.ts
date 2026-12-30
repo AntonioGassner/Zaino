@@ -8,7 +8,10 @@ export interface KitEntry {
 
 export interface Kit extends KitEntry {
   id: string;
-  /** The `change` of the form that last changed the kit, also by splitting an item in it. Empty when none has. */
+  /**
+   * The `change` of the form that last changed the kit, also by splitting an item in it or by correcting the owner of
+   * one. Empty when none has.
+   */
   lastChange: string;
 }
 
@@ -18,7 +21,7 @@ export function readKitEntry(form: Record<string, unknown>, items: Item[]): KitE
   if (!name) return { problem: `Give the kit a name of up to ${longestText} characters.` };
   const chosen = chosenItems(form);
   const itemIds = items.map(({ id }) => id).filter((id) => chosen.includes(id));
-  if (itemIds.length < chosen.length) return { problem: "Choose items from your own inventory, each once." };
+  if (itemIds.length < chosen.length) return { problem: "Choose only items that are in this inventory now, each once." };
   return { name, itemIds };
 }
 

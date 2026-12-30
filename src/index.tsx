@@ -240,22 +240,24 @@ app.post("/kits", async (c) => {
 
 app.get("/kits/:id", openOwnerOf("kits"), async (c) => {
   const { person, space } = c.var;
-  const kit = await findKit(c.env.DB, space, c.req.param("id"));
-  if (!kit) return c.notFound();
+  const kit = (await findKit(c.env.DB, space, c.req.param("id")))!; // Nothing removes kits.
   return c.html(<KitPage person={person} owner={space} kit={kit} items={await listItems(c.env.DB, space)} />);
 });
 
 app.post("/kits/:id", openOwnerOf("kits"), requireManager, async (c) => {
   const { person, space } = c.var;
-  const kit = await findKit(c.env.DB, space, c.req.param("id"));
-  if (!kit) return c.notFound();
+  const kit = (await findKit(c.env.DB, space, c.req.param("id")))!; // Nothing removes kits.
   const form = await c.req.parseBody();
   const items = await listItems(c.env.DB, space);
   const entry = readKitEntry(form, items);
   if ("problem" in entry) {
-    return c.html(<KitPage person={person} owner={space} kit={kit} items={items} typed={form} problem={entry.problem} />, 400);
+    // In an older form the problem can be an item that has left the inventory since.
+    if (form.seen === kit.lastChange) {
+      return c.html(<KitPage person={person} owner={space} kit={kit} items={items} typed={form} problem={entry.problem} />, 400);
+    }
+  } else if (isChange(form) && (await editKit(c.env.DB, space, kit.id, entry, form))) {
+    return c.redirect(`/kits/${kit.id}`, 303);
   }
-  if (isChange(form) && (await editKit(c.env.DB, space, kit.id, entry, form))) return c.redirect(`/kits/${kit.id}`, 303);
   const current = (await findKit(c.env.DB, space, kit.id))!; // Nothing removes kits.
   const problem =
     "Nothing was saved, because the kit changed after you opened this page. You see it as it is now. Make your change again.";
