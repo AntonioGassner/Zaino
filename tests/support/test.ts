@@ -204,14 +204,13 @@ export async function giveAccess(
 
 /** What the pages at these paths show the person, to check later that nothing changed. */
 export async function recordsOf(person: APIRequestContext, paths: string[]) {
-  const pages: Record<string, string> = {};
-  for (const path of paths) {
+  const read = async (path: string) => {
     const page = await person.get(path);
-    expect(page.status()).toBe(200);
+    expect(page.status(), path).toBe(200);
     // The forms carry new identifiers each time they are opened.
-    pages[path] = (await page.text()).replace(/name="(id|change)" value="[^"]*"/g, "");
-  }
-  return pages;
+    return [path, (await page.text()).replace(/name="(id|change)" value="[^"]*"/g, "")] as const;
+  };
+  return Object.fromEntries(await Promise.all(paths.map(read)));
 }
 
 /** Records a lender note with direct requests, as `addItemDirectly` adds an item. */
