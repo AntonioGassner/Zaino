@@ -26,7 +26,7 @@ test("Ada reopens the same inventory after the app restarts", async ({ provider,
 test("npm run db:init keeps the records from before associations existed", async ({ provider, playwright }) => {
   using state = temporaryState();
   const older = join(state.path, "older");
-  cpSync("migrations", join(older, "migrations"), { recursive: true, filter: (path) => !/000[5-9]/.test(path) });
+  cpSync("migrations", join(older, "migrations"), { recursive: true, filter: (path) => !/000[5-9]|00[1-9]\d/.test(path) });
   const database = { binding: "DB", database_name: "zaino", database_id: "local-only" };
   writeFileSync(join(older, "wrangler.json"), JSON.stringify({ name: "zaino", d1_databases: [database] }));
   initialize(state.path, "--config", join(older, "wrangler.json"));

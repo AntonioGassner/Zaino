@@ -22,7 +22,7 @@ export function initialize(state: string, ...options: string[]) {
 }
 
 /** Runs one of the npm scripts that work on the local database. */
-export function runScript(name: "db:init" | "space:add", state: string, ...options: string[]) {
+export function runScript(name: "db:init" | "space:add" | "supply:permit", state: string, ...options: string[]) {
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
     ["--run", name, "--", "--persist-to", state, ...options],

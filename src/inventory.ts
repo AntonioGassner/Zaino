@@ -6,8 +6,25 @@ import type { Space } from "./spaces";
 export const conditions = ["good", "worn", "broken", "spoiled"] as const;
 export type Condition = (typeof conditions)[number];
 
+export const fills = ["full", "partial"] as const;
+
+/** What is left of something that gets used up. All of these are null for other gear. */
+export interface Supply {
+  fill: (typeof fills)[number] | null;
+  /** What is left in one piece. null when nobody has recorded it. */
+  amountGrams: number | null;
+  /** Whether that is an estimate. null while there is no amount. */
+  amountBasis: "measured" | "estimated" | null;
+}
+
+/** For gear that is not a supply. */
+export const noSupply: Supply = { fill: null, amountGrams: null, amountBasis: null };
+
+/** The columns of `items` that hold a `Supply`. */
+export const supplyColumns = "fill, amount_grams AS amountGrams, amount_basis AS amountBasis";
+
 /** What can differ between pieces of the same kind, so that they are separate items. */
-interface Difference {
+interface Difference extends Supply {
   /** What sets the pieces apart from similar ones, such as length and elasticity. null when nothing is recorded. */
   distinction: string | null;
   /** null when it is unknown. */
@@ -100,7 +117,7 @@ export const highestCount = 9_999;
 export const heaviestGrams = 9_999_999;
 const largestPhotoBytes = 10_000_000;
 
-const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, condition, location,
+const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, condition, location, ${supplyColumns},
   (SELECT name FROM people WHERE id = holder_id) AS holder, last_checked_at AS lastCheckedAt, last_change AS lastChange,
   photo_key AS photoKey,
   (SELECT json_group_array(json_object('id', loans.id, 'count', loans.count, 'holderId', holder_id,
@@ -193,7 +210,22 @@ function readDifference(form: Record<string, unknown>): Difference | { problem: 
   const distinction = readText(form.distinction);
   if (distinction === undefined) return { problem: `Describe what sets the item apart in up to ${longestText} characters.` };
   const condition = readCondition(form);
-  return "problem" in condition ? condition : { distinction: distinction || null, ...condition };
+  if ("problem" in condition) return condition;
+  const supply = readSupply(form);
+  return "problem" in supply ? supply : { distinction: distinction || null, ...condition, ...supply };
+}
+
+/** What someone entered about what is left of a supply, or what they need to correct. */
+export function readSupply(form: Record<string, unknown>): Supply | { problem: string } {
+  const fill = fills.find((known) => known === form.fill) ?? null;
+  const amountGrams = readWholeNumber(form.amount, heaviestGrams);
+  if (amountGrams === null && readText(form.amount) !== "") {
+    return { problem: `Give what is left in whole grams up to ${heaviestGrams}, or leave it empty if you don't know it.` };
+  }
+  if (!fill && (form.fill !== "" || amountGrams !== null)) return { problem: "Say whether the supply is full or partly used." };
+  // Browsers send nothing for a box that is not checked.
+  const amountBasis = form.estimated === "on" ? "estimated" : "measured";
+  return { fill, amountGrams, amountBasis: amountGrams === null ? null : amountBasis };
 }
 
 /** The usable content of a submitted condition form, or what its sender needs to correct. */
@@ -236,7 +268,7 @@ export async function listItems(db: D1Database, owner: Space) {
   return results.map(readRow);
 }
 
-const piecesIn = (parts: { count: number }[]) => parts.reduce((total, { count }) => total + count, 0);
+export const piecesIn = (parts: { count: number }[]) => parts.reduce((total, { count }) => total + count, 0);
 
 export const lentCount = ({ loans }: Pick<Item, "loans">) => piecesIn(loans);
 
@@ -322,8 +354,9 @@ export function withoutPhoto(items: Item[]) {
 export async function addItem(env: Env, owner: Space, id: string, entry: ItemEntry) {
   await savePhoto(env, entry.photo, async (photoKey) => {
     const { meta } = await env.DB.prepare(
-      `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, holder_id, location, photo_key)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, fill, amount_grams, amount_basis,
+         holder_id, location, photo_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     )
       .bind(id, owner.id, ...editableColumns(owner, entry), photoKey)
@@ -332,10 +365,10 @@ export async function addItem(env: Env, owner: Space, id: string, entry: ItemEnt
   });
 }
 
-/** The values of name, count, weight_grams, distinction, condition, holder_id and location. */
+/** The values of name, count, weight_grams, distinction, condition, fill, amount_grams, amount_basis, holder_id and location. */
 function editableColumns(owner: Space, entry: ItemEntry) {
-  const { name, count, weightGrams, distinction, condition, heldByOwner, location } = entry;
-  return [name, count, weightGrams, distinction, condition, heldByOwner ? owner.id : null, location];
+  const { name, count, weightGrams, distinction, condition, fill, amountGrams, amountBasis, heldByOwner, location } = entry;
+  return [name, count, weightGrams, distinction, condition, fill, amountGrams, amountBasis, heldByOwner ? owner.id : null, location];
 }
 
 /** null when the item does not exist or belongs to someone else. */
@@ -381,8 +414,8 @@ export async function editItem(env: Env, owner: Space, id: string, entry: ItemEn
     const [before, update] = await env.DB.batch<{ photoKey: string | null }>([
       env.DB.prepare("SELECT photo_key AS photoKey FROM items WHERE id = ? AND owner_id = ?").bind(id, owner.id),
       env.DB.prepare(
-        `UPDATE items SET name = ?, count = ?, weight_grams = ?, distinction = ?, condition = ?, holder_id = ?, location = ?,
-           photo_key = coalesce(?, photo_key), last_change = ?
+        `UPDATE items SET name = ?, count = ?, weight_grams = ?, distinction = ?, condition = ?, fill = ?, amount_grams = ?,
+           amount_basis = ?, holder_id = ?, location = ?, photo_key = coalesce(?, photo_key), last_change = ?
          WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)`,
         // Sending the form twice finds its own change the second time.
       ).bind(...editableColumns(owner, entry), photoKey, change, id, owner.id, seen, change),
@@ -394,24 +427,38 @@ export async function editItem(env: Env, owner: Space, id: string, entry: ItemEn
   return isSaved;
 }
 
-/** Changes the condition of all the item's pieces. Returns false and changes nothing in the same case as `editItem`. */
-export async function changeCondition(
+/** What people can record about pieces that they only see, without managing the inventory. */
+export type State = Omit<Difference, "distinction">;
+
+const stateColumns: Record<keyof State, string> = {
+  condition: "condition",
+  fill: "fill",
+  amountGrams: "amount_grams",
+  amountBasis: "amount_basis",
+};
+
+/** Changes these facts of all the item's pieces. Returns false and changes nothing in the same case as `editItem`. */
+export async function changeState(
   db: D1Database,
   owner: Pick<Space, "id">,
   id: string,
-  condition: Condition | null,
+  changes: Partial<State>,
   { seen, change }: Change,
 ) {
+  const facts = Object.keys(changes) as (keyof State)[]; // Object.keys() only promises texts.
   const { meta } = await db
-    .prepare("UPDATE items SET condition = ?, last_change = ? WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)")
-    .bind(condition, change, id, owner.id, seen, change)
+    .prepare(
+      `UPDATE items SET ${facts.map((fact) => `${stateColumns[fact]} = ?`).join(", ")}, last_change = ?
+       WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)`,
+    )
+    .bind(...facts.map((fact) => changes[fact]), change, id, owner.id, seen, change)
     .run();
   return meta.changes > 0;
 }
 
 /**
  * Records that the item belongs to another association than was recorded, takes it out of the kits of the wrong one and ends
- * the permissions to deposit it.
+ * the permissions to deposit it or to take it as a supply.
  * Returns false and changes nothing in the same case as `editItem`. A form sent twice at once finds the item with either
  * owner.
  */
@@ -423,6 +470,12 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
       .prepare("UPDATE items SET owner_id = ?1, last_change = ?2 WHERE id = ?3 AND owner_id IN (?1, ?4) AND last_change IN (?2, ?5)")
       .bind(right.id, change, id, owner.id, seen),
     db.prepare("DELETE FROM deposit_permissions WHERE changes() > 0 AND item_id = ?").bind(id),
+    db
+      .prepare(
+        `DELETE FROM supply_permissions WHERE deposit_id IN
+           (SELECT deposits.id FROM deposits JOIN items ON items.id = item_id WHERE item_id = ? AND last_change = ?)`,
+      )
+      .bind(id, change),
     db.prepare(`UPDATE kits SET last_change = ?2 WHERE ${wrongKits}`).bind(id, change),
     db.prepare(`DELETE FROM kit_items WHERE item_id = ?1 AND kit_id IN (SELECT id FROM kits WHERE ${wrongKits})`).bind(id),
   ]);
@@ -434,15 +487,16 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
  * checked date, because splitting is not a sighting. Changes nothing if no piece would be left, too few are on hand, the
  * new identifier is taken or the item has changed since the form was opened, so a form that is sent twice splits once.
  *
- * With `depositId` the pieces are all those of that deposit instead of some on hand. They stay in the stash, as a deposit
+ * With `depositId` the pieces are some or all of that deposit instead of some on hand. They stay in the stash, as a deposit
  * with the new identifier and the same facts. The new item then has the last checked date of the deposit.
  */
 export async function splitItem(env: Env, owner: Pick<Space, "id">, id: string, entry: SplitEntry, depositId?: string) {
   const photo = await openPhoto(env, () => findItem(env.DB, owner, id));
   await savePhoto(env, photo && (await photo.arrayBuffer()), async (photoKey) => {
-    const lastChecked = depositId ? "(SELECT deposits.last_checked_at FROM deposits WHERE deposits.id = ?7)" : "last_checked_at";
+    const { newId, pieces, distinction, condition, fill, amountGrams, amountBasis } = entry;
+    const lastChecked = depositId ? "(SELECT deposits.last_checked_at FROM deposits WHERE deposits.id = ?10)" : "last_checked_at";
     const isThere = depositId
-      ? "EXISTS (SELECT 1 FROM deposits WHERE id = ?6 AND item_id = items.id AND deposits.count = ?1)"
+      ? "EXISTS (SELECT 1 FROM deposits WHERE id = ?6 AND item_id = items.id AND deposits.count >= ?1)"
       : `count - ${awayPieces} >= ?1`;
     // changes() makes each statement depend on whether the one before it did something.
     const [, split] = await env.DB.batch([
@@ -450,40 +504,40 @@ export async function splitItem(env: Env, owner: Pick<Space, "id">, id: string, 
         `UPDATE items SET count = count - ?1, last_change = ?4
          WHERE id = ?2 AND owner_id = ?3 AND last_change = ?5 AND count > ?1 AND ${isThere}
            AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
-      ).bind(entry.pieces, id, owner.id, entry.newId, entry.seen, ...(depositId ? [depositId] : [])),
+      ).bind(pieces, id, owner.id, newId, entry.seen, ...(depositId ? [depositId] : [])),
       env.DB.prepare(
-        `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, holder_id, location,
-           last_checked_at, photo_key)
-         SELECT ?1, owner_id, name, ?2, weight_grams, ?3, ?4, holder_id, location, ${lastChecked}, ?5
-         FROM items WHERE id = ?6 AND changes() = 1`,
-      ).bind(entry.newId, entry.pieces, entry.distinction, entry.condition, photoKey, id, ...(depositId ? [depositId] : [])),
-      ...(depositId ? moveDeposit(env.DB, depositId, entry.newId) : []),
+        `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, fill, amount_grams, amount_basis,
+           holder_id, location, last_checked_at, photo_key)
+         SELECT ?1, owner_id, name, ?2, weight_grams, ?3, ?4, ?5, ?6, ?7, holder_id, location, ${lastChecked}, ?8
+         FROM items WHERE id = ?9 AND changes() = 1`,
+      ).bind(newId, pieces, distinction, condition, fill, amountGrams, amountBasis, photoKey, id, ...(depositId ? [depositId] : [])),
+      ...(depositId ? moveDeposit(env.DB, depositId, newId, pieces) : []),
       env.DB.prepare(
         "INSERT INTO kit_items (kit_id, item_id) SELECT kit_id, ? FROM kit_items WHERE item_id = ? AND changes() = 1",
-      ).bind(entry.newId, id),
+      ).bind(newId, id),
       env.DB.prepare(
         `UPDATE kits SET last_change = ?1
          WHERE changes() > 0 AND id IN (SELECT kit_id FROM kit_items WHERE item_id = ?1)`,
-      ).bind(entry.newId),
+      ).bind(newId),
       endPermissions(env.DB, id),
     ]);
     return split.meta.changes === 0 ? photoKey : null;
   });
 }
 
-/** Makes what is left of the deposit one of the new item. What was taken from it before stays in the history of the other. */
-function moveDeposit(db: D1Database, id: string, newId: string) {
+/** Makes these pieces of the deposit one of the new item. What was taken from it before stays in the history of the other. */
+function moveDeposit(db: D1Database, id: string, newId: string, pieces: number) {
   return [
     db
       .prepare(
         `INSERT INTO deposits (id, item_id, stash_id, count, depositor_id, depositor_name, recorder_id, deposited_on,
            last_holder_id, last_holder_name, last_checked_at)
-         SELECT ?1, ?1, stash_id, count, depositor_id, depositor_name, recorder_id, deposited_on,
+         SELECT ?1, ?1, stash_id, ?3, depositor_id, depositor_name, recorder_id, deposited_on,
            last_holder_id, last_holder_name, last_checked_at
          FROM deposits WHERE id = ?2 AND changes() = 1`,
       )
-      .bind(newId, id),
-    db.prepare("UPDATE deposits SET count = 0 WHERE id = ? AND changes() = 1").bind(id),
+      .bind(newId, id, pieces),
+    db.prepare("UPDATE deposits SET count = count - ? WHERE id = ? AND changes() = 1").bind(pieces, id),
   ];
 }
 

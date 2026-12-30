@@ -1,18 +1,28 @@
 import type { Env } from "./env";
-import { awayPieces, changeCondition, endPermissions, splitItem, type Change, type Condition, type Item } from "./inventory";
+import {
+  awayPieces,
+  changeState,
+  endPermissions,
+  splitItem,
+  supplyColumns,
+  type Change,
+  type Item,
+  type State,
+  type Supply,
+} from "./inventory";
 import { lostSpace } from "./loans";
 import type { Person } from "./sessions";
 import { nobodyHasCode, type Space } from "./spaces";
 
 /** What tells which gear this is, without anything else about its owner's inventory. */
-interface Gear extends Pick<Item, "name" | "count" | "weightGrams" | "distinction" | "condition" | "photoKey"> {
+interface Gear extends Pick<Item, "name" | "count" | "weightGrams" | "distinction" | "condition" | "photoKey">, Supply {
   /** The name of the owner. */
   owner: string;
   /** The item's `lastChange`, or that of the loan which a deposit ends. */
   lastChange: string;
 }
 
-const gearColumns = `items.name, weight_grams AS weightGrams, distinction, condition, photo_key AS photoKey,
+const gearColumns = `items.name, weight_grams AS weightGrams, distinction, condition, ${supplyColumns}, photo_key AS photoKey,
   (SELECT coalesce(spaces.name, people.name) FROM spaces LEFT JOIN people ON people.id = spaces.id
     WHERE spaces.id = items.owner_id) AS owner`;
 
@@ -36,7 +46,10 @@ export interface StoredGear extends Gear {
   itemCount: number;
   /** Not 0 when the person has a role in the stash, and can therefore check the gear. */
   isInStash: number;
-  /** Not 0 when the person can take the gear, with a role in the stash or as someone who manages the owner's inventory. */
+  /**
+   * Not 0 when the person can take the gear, as someone who manages the owner's inventory or with a role in the stash. For
+   * supplies, that role needs a permission too.
+   */
   canTake: number;
 }
 
@@ -44,12 +57,18 @@ export interface StoredGear extends Gear {
 const inStash = "EXISTS (SELECT 1 FROM access WHERE person_id = ?1 AND space_id = stash_id)";
 /** Whether person ?1 manages the inventory of a row of `items`. */
 const managesOwner = "EXISTS (SELECT 1 FROM access WHERE person_id = ?1 AND space_id = items.owner_id AND role <> 'contributor')";
+/**
+ * Whether person ?1 can take the gear of a row of `deposits` joined to its row of `items`. Provisional: a role in the stash is
+ * not enough for supplies, because it is not decided when people may use the consumables of others.
+ */
+const canTake = `(${managesOwner} OR (${inStash} AND (fill IS NULL
+  OR EXISTS (SELECT 1 FROM supply_permissions WHERE deposit_id = deposits.id AND taker_id = ?1))))`;
 
 const storedGear = `SELECT deposits.id, deposits.count, stash_id AS stashId, stash.name AS stash, ${gearColumns},
     coalesce(depositor_name, depositor.name) AS depositor, recorder.name AS recorder, deposited_on AS depositedOn,
     coalesce(last_holder_name, last_holder.name) AS lastHolder, deposits.last_checked_at AS lastCheckedAt,
     items.last_change AS lastChange, item_id AS itemId, items.owner_id AS ownerId, items.count AS itemCount,
-    ${inStash} AS isInStash, ${inStash} OR ${managesOwner} AS canTake
+    ${inStash} AS isInStash, ${canTake} AS canTake
   FROM deposits JOIN items ON items.id = item_id JOIN spaces AS stash ON stash.id = stash_id
   JOIN people AS recorder ON recorder.id = recorder_id
   LEFT JOIN people AS depositor ON depositor.id = depositor_id LEFT JOIN people AS last_holder ON last_holder.id = last_holder_id
@@ -80,6 +99,13 @@ export async function findStored(db: D1Database, person: Person, id: string) {
 
 /** What to tell someone who can see stored gear but may not do this with it. */
 export const notInStash = "You can see this gear, but only someone with a role in its stash can do this. Nothing was changed.";
+
+/** What to tell someone who can see stored gear but may not take it. */
+export const cannotTake = ({ isInStash, owner }: StoredGear) =>
+  isInStash ? `Zaino has no permission for you to take these supplies of ${owner}. Nothing was changed.` : notInStash;
+
+/** What to tell someone who records an amount of other gear, or no amount. Only the inventory decides what is a supply. */
+export const onlySupplies = "Only supplies have an amount left, which is full or partly used. Nothing was changed.";
 
 /** Gear that a person may record as left in a stash. */
 export interface DepositableGear extends Gear {
@@ -236,7 +262,7 @@ export async function withdraw(
       .prepare(
         `UPDATE items SET last_change = ?2, holder_id = CASE WHEN owner_id = ?1 AND count = ${awayPieces} THEN ?1 ELSE holder_id END
          WHERE last_change = ?3 AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE id = ?2)
-           AND id = (SELECT item_id FROM deposits WHERE deposits.id = ?4 AND deposits.count >= ?5 AND (${inStash} OR ${managesOwner}))`,
+           AND id = (SELECT item_id FROM deposits WHERE deposits.id = ?4 AND deposits.count >= ?5 AND ${canTake})`,
       )
       .bind(taker.id, newId, seen, depositId, pieces),
     db.prepare("UPDATE deposits SET count = count - ? WHERE id = ? AND changes() = 1").bind(pieces, depositId),
@@ -285,17 +311,27 @@ export async function confirmStoredSighting(db: D1Database, { id, itemId }: Stor
 }
 
 /**
- * Changes the condition of the gear in the stash and of no other pieces of the owner's, which makes it an item of its own if
- * there are any. Returns the gear as it is then, or null if nothing changed because the gear has changed since the form was
- * opened. A form that is sent twice changes it once, and may then find no `gear` any more.
+ * Changes these facts of some pieces of the gear in the stash and of no others of the owner's, which makes them an item of
+ * their own if there are any. Returns the gear as it is then, or null if nothing changed because fewer pieces are there or
+ * the gear has changed since the form was opened. A form that is sent twice changes it once, and may then find no `gear`
+ * any more.
  */
-export async function changeStoredCondition(env: Env, person: Person, gear: StoredGear | null, condition: Condition | null, { seen, change }: Change) {
-  if (gear) {
-    const { id, itemId, ownerId, count, distinction } = gear;
-    if (count === gear.itemCount || condition === gear.condition) {
-      await changeCondition(env.DB, { id: ownerId }, itemId, condition, { seen, change });
+export async function changeStored(
+  env: Env,
+  person: Person,
+  gear: StoredGear | null,
+  pieces: number,
+  changes: Partial<State>,
+  { seen, change }: Change,
+) {
+  if (gear && pieces <= gear.count) {
+    const { id, itemId, ownerId } = gear;
+    const changed = { ...gear, ...changes };
+    const isSame = (Object.keys(changes) as (keyof State)[]).every((fact) => changed[fact] === gear[fact]); // as in changeState()
+    if (pieces === gear.itemCount || isSame) {
+      await changeState(env.DB, { id: ownerId }, itemId, changes, { seen, change });
     } else {
-      await splitItem(env, { id: ownerId }, itemId, { newId: change, pieces: count, seen, distinction, condition }, id);
+      await splitItem(env, { id: ownerId }, itemId, { ...changed, newId: change, pieces, seen }, id);
     }
   }
   const splitOff = await findStored(env.DB, person, change);

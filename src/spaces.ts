@@ -161,7 +161,10 @@ export async function grantAccess(db: D1Database, space: Space, { id, role }: Om
   return granted.meta.changes > 0;
 }
 
-/** Ends the person's access and remembers that they had it, unless the space would lose its last administrator. */
+/**
+ * Ends the person's access and their permissions to take supplies there, and remembers that they had access. Changes nothing
+ * if the space would lose its last administrator.
+ */
 export async function revokeAccess(db: D1Database, space: Space, personId: string) {
   const revocable = `access WHERE space_id = ? AND person_id = ? AND (role <> 'administrator' OR ${anotherAdministrator})`;
   await db.batch([
@@ -171,6 +174,13 @@ export async function revokeAccess(db: D1Database, space: Space, personId: strin
     db.prepare(`DELETE FROM ${revocable}`).bind(space.id, personId),
     endRequests(db, space, personId),
     endPermissions(db, space, personId),
+    db
+      .prepare(
+        `DELETE FROM supply_permissions
+         WHERE taker_id = ?2 AND deposit_id IN (SELECT id FROM deposits WHERE stash_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1)`,
+      )
+      .bind(space.id, personId),
   ]);
 }
 

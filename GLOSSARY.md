@@ -74,6 +74,10 @@ _Avoid_: Inventory, shared floor, camp
 The record of who left what in a stash and when. The person who writes the record may not be the person who left the items.
 _Avoid_: Donation, return
 
+**Supply**:
+An item that gets used up, such as gas or tea, full or partly used. What is left of it is measured or estimated.
+_Avoid_: Stock, consumable gear
+
 **Batch**:
 Supplies of the same kind that share an owner, deposit date and condition. Older batches stay separate from newer ones.
 _Avoid_: Kit, lot

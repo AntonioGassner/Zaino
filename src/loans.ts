@@ -1,11 +1,25 @@
-import { awayPieces, endPermissions, holderKey, longestText, noPieces, readPieces, readText, type Change, type Item, type Loan } from "./inventory";
+import {
+  awayPieces,
+  endPermissions,
+  holderKey,
+  longestText,
+  noPieces,
+  readPieces,
+  readText,
+  supplyColumns,
+  type Change,
+  type Item,
+  type Loan,
+  type Supply,
+} from "./inventory";
 import type { Person } from "./sessions";
 import { listSharedSpaces, nobodyHasCode, personalSpace, type Space } from "./spaces";
 
 /** What the holder can see of gear that someone else owns. It tells nothing about the owner's other gear. */
 export interface BorrowedGear
   extends Pick<Loan, "id" | "count" | "lentAt" | "lastChange">,
-    Pick<Item, "name" | "weightGrams" | "distinction" | "condition" | "photoKey"> {
+    Pick<Item, "name" | "weightGrams" | "distinction" | "condition" | "photoKey">,
+    Supply {
   /** null when the owner has no account. */
   ownerId: string | null;
   /** The name of the owner. */
@@ -29,7 +43,7 @@ export const lostSpace = `(SELECT name FROM former_access JOIN spaces ON spaces.
     AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = loans.holder_id AND access.space_id = items.owner_id AND role <> 'contributor'))`;
 
 const borrowedGear = `SELECT loans.id, loans.count, lent_at AS lentAt, loans.last_change AS lastChange, coalesce(gear, items.name) AS name,
-    weight_grams AS weightGrams, distinction, condition, photo_key AS photoKey, owner_id AS ownerId,
+    weight_grams AS weightGrams, distinction, condition, ${supplyColumns}, photo_key AS photoKey, owner_id AS ownerId,
     coalesce(owner_name, spaces.name, people.name) AS owner,
     ${lostSpace} AS lostSpace
   FROM loans LEFT JOIN items ON items.id = item_id

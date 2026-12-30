@@ -7,7 +7,8 @@ import { secureHeaders } from "hono/secure-headers";
 import type { CookieOptions } from "hono/utils/cookie";
 import { connectAgent, disconnectAgent, findAgent, listAgents } from "./agents";
 import {
-  changeStoredCondition,
+  cannotTake,
+  changeStored,
   confirmStoredSighting,
   deposit,
   endPermission,
@@ -18,6 +19,7 @@ import {
   listStored,
   noDay,
   notInStash,
+  onlySupplies,
   permitDeposit,
   readDay,
   withdraw,
@@ -28,7 +30,7 @@ import { describeFailure } from "./failures";
 import { finishSignIn, SignInRefused, startSignIn } from "./identity";
 import {
   addItem,
-  changeCondition,
+  changeState,
   confirmSighting,
   correctOwner,
   countProblem,
@@ -44,6 +46,7 @@ import {
   readItemEntry,
   readPieces,
   readSplitEntry,
+  readSupply,
   readText,
   splitItem,
   withoutPhoto,
@@ -254,7 +257,7 @@ app.post("/items/:id/condition", openOwnerOf("items"), async (c) => {
   const form = await c.req.parseBody();
   const entry = readCondition(form);
   if ("problem" in entry) return showItem(c, 400, entry.problem);
-  if (isChange(form) && (await changeCondition(c.env.DB, c.var.space, id, entry.condition, form))) {
+  if (isChange(form) && (await changeState(c.env.DB, c.var.space, id, entry, form))) {
     return c.redirect(`/items/${id}`, 303);
   }
   return showItem(c, 409, changedSince("item"));
@@ -451,7 +454,9 @@ app.get("/spaces", async (c) => {
 app.get("/spaces/:space", openSpace, async (c) => {
   const { person, space } = c.var;
   if (space.kind === "stash") {
-    return c.html(<StashPage person={person} stash={space} stored={await listStored(c.env.DB, person, space)} />);
+    const { kind, distinction, fill } = c.req.query();
+    const wanted = kind ? { kind, distinction, fill } : undefined;
+    return c.html(<StashPage person={person} stash={space} stored={await listStored(c.env.DB, person, space)} wanted={wanted} />);
   }
   return c.html(<InventoryPage person={person} owner={space} items={await listItems(c.env.DB, space)} />);
 });
@@ -503,7 +508,7 @@ app.post("/deposits/:id/withdraw", async (c) => {
   const taken = isNewId(newId) && typeof seen === "string" && (await withdraw(c.env.DB, person, id, { newId, pieces, seen }));
   if (taken) return c.redirect(taken.ownItem ? `/items/${taken.ownItem}` : "/borrowed", 303);
   const gear = await findStored(c.env.DB, person, id);
-  if (gear && !gear.canTake) return showStored(c, 403, notInStash);
+  if (gear && !gear.canTake) return showStored(c, 403, cannotTake(gear));
   return showStored(c, 409, "Nothing was taken. Either the gear changed after you opened this page, or fewer pieces are there. You see it as it is now.");
 });
 
@@ -523,8 +528,22 @@ app.post("/deposits/:id/condition", async (c) => {
   if ("problem" in entry) return showStored(c, 400, entry.problem);
   const gear = await findStored(c.env.DB, c.var.person, id);
   if (gear && !gear.isInStash) return showStored(c, 403, notInStash);
-  const changed = isChange(form) && (await changeStoredCondition(c.env, c.var.person, gear, entry.condition, form));
+  const changed = isChange(form) && (await changeStored(c.env, c.var.person, gear, gear?.count ?? 0, entry, form));
   return changed ? c.redirect(`/deposits/${changed.id}`, 303) : showStored(c, 409, changedSince("gear"));
+});
+
+app.post("/deposits/:id/amount", async (c) => {
+  const id = c.req.param("id");
+  const form = await c.req.parseBody();
+  const gear = await findStored(c.env.DB, c.var.person, id);
+  if (gear && !gear.isInStash) return showStored(c, 403, notInStash);
+  const [pieces, supply] = [readPieces(form.pieces), readSupply(form)];
+  if (pieces === null) return showStored(c, 400, noPieces);
+  if ("problem" in supply) return showStored(c, 400, supply.problem);
+  if (!supply.fill || (gear && !gear.fill)) return showStored(c, 400, onlySupplies);
+  const changed = isChange(form) && (await changeStored(c.env, c.var.person, gear, pieces, supply, form));
+  if (changed) return c.redirect(`/deposits/${changed.id}`, 303);
+  return showStored(c, 409, "Nothing was saved. Either the gear changed after you opened this page, or fewer pieces are there. You see it as it is now.");
 });
 
 app.get("/gear/:id/permission", (c) => showPermission(c));

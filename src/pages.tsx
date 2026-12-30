@@ -19,12 +19,14 @@ import {
   withoutPhoto,
   type Condition,
   type Item,
+  type Supply,
 } from "./inventory";
 import { chosenItems, type Kit } from "./kits";
 import { groupByHolder, type BorrowedGear } from "./loans";
 import type { LenderNote } from "./notes";
 import type { OpenRequest } from "./requests";
 import type { Person } from "./sessions";
+import { suggestSupply, supplyTotals, type SupplyRequest } from "./supplies";
 import { canManage, pathOf, personalSpace, sharedRoles, type Member, type SharedRole, type Space } from "./spaces";
 
 /** `personId` is whose page this is, or empty when nobody is signed in. Leave it out if the page doesn't tell. */
@@ -150,7 +152,10 @@ export function SpacesPage({ person, spaces }: { person: Person; spaces: Space[]
   );
 }
 
-export function StashPage({ person, stash, stored }: { person: Person; stash: Space; stored: StoredGear[] }) {
+/** `wanted` is what the person asked to have suggested, if they did. */
+export function StashPage(props: { person: Person; stash: Space; stored: StoredGear[]; wanted?: SupplyRequest }) {
+  const { person, stash, stored, wanted } = props;
+  const totals = supplyTotals(stored);
   return (
     <Page title={stash.name} personId={person.id}>
       <SpacesLink />
@@ -161,11 +166,83 @@ export function StashPage({ person, stash, stored }: { person: Person; stash: Sp
         </nav>
       )}
       {stored.length === 0 && <p>Nothing is stored here</p>}
+      {totals.length > 0 && (
+        <>
+          <h2>Usable supplies</h2>
+          <dl>
+            {totals.map((total) => (
+              <>
+                <dt>{total.kind}</dt>
+                <dd>{usableAmount(total)}</dd>
+              </>
+            ))}
+          </dl>
+          <SuggestionForm stash={stash} stored={stored} wanted={wanted} />
+        </>
+      )}
+      {wanted && <Suggestion wanted={wanted} gear={suggestSupply(stored, wanted)} />}
+      {totals.length > 0 && <h2>Everything here</h2>}
       <StoredList stored={stored} describe={({ owner }) => `Owner: ${owner}`} />
       <a class="button" href={`${pathOf(stash)}/deposits/new`}>
         Record a deposit
       </a>
     </Page>
+  );
+}
+
+function usableAmount({ full, partial, knownGrams, missingAmounts, isEstimate }: ReturnType<typeof supplyTotals>[number]) {
+  const pieces = [full > 0 && `${full} full`, partial > 0 && `${partial} partly used`].filter(Boolean).join(" and ");
+  const missing = missingAmounts > 0 && `${missingAmounts} ${missingAmounts === 1 ? "amount" : "amounts"} missing`;
+  return pieces ? [pieces, knownGrams > 0 && grams(knownGrams, isEstimate), missing].filter(Boolean).join(", ") : "None usable";
+}
+
+function SuggestionForm({ stash, stored, wanted }: { stash: Space; stored: StoredGear[]; wanted?: SupplyRequest }) {
+  const distinctions = [...new Set(stored.flatMap(({ fill, distinction }) => (fill && distinction ? distinction : [])))];
+  return (
+    <form action={pathOf(stash)}>
+      <label>
+        What you need
+        <select name="kind">
+          {supplyTotals(stored).map(({ kind }) => (
+            <option selected={wanted?.kind === kind}>{kind}</option>
+          ))}
+        </select>
+      </label>
+      {distinctions.length > 0 && (
+        <label>
+          What has to set it apart
+          <select name="distinction">
+            <option value="">Nothing in particular</option>
+            {distinctions.map((distinction) => (
+              <option selected={wanted?.distinction === distinction}>{distinction}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Full or partly used
+        <select name="fill">
+          <option value="">Either</option>
+          <FillOptions chosen={wanted?.fill} />
+        </select>
+      </label>
+      <button class="quiet">Suggest the oldest</button>
+    </form>
+  );
+}
+
+function Suggestion({ wanted, gear }: { wanted: SupplyRequest; gear?: StoredGear }) {
+  return (
+    <section role="status">
+      {gear ? (
+        <>
+          <h2>Use the oldest first</h2>
+          <StoredList stored={[gear]} describe={({ owner }) => `Owner: ${owner}`} />
+        </>
+      ) : (
+        <p>No usable {wanted.kind} here meets this request</p>
+      )}
+    </section>
   );
 }
 
@@ -247,6 +324,7 @@ export function StoredGearPage({ person, gear, problem }: { person: Person; gear
           <button>I have taken it</button>
         </form>
       )}
+      {gear.isInStash > 0 && !gear.canTake && <p>Zaino has no permission for you to take these supplies of {gear.owner}.</p>}
       {gear.isInStash > 0 && (
         <>
           <form method="post" action={`/deposits/${id}/sighting`}>
@@ -258,6 +336,23 @@ export function StoredGearPage({ person, gear, problem }: { person: Person; gear
             <ConditionField label={count > 1 ? `Condition of all ${count} pieces` : "Condition"} chosen={gear.condition} />
             <button>Save condition</button>
           </form>
+          {gear.fill && (
+            <form method="post" action={`/deposits/${id}/amount`} autocomplete="off">
+              <ChangeFields seen={lastChange} />
+              <label>
+                How many of the {count} this is about
+                <input name="pieces" value="1" type="number" min="1" max={count} required />
+              </label>
+              <label>
+                Full or partly used
+                <select name="fill">
+                  <FillOptions chosen={gear.fill} />
+                </select>
+              </label>
+              <AmountFields typed={typedSupply(gear)} />
+              <button>Save what is left</button>
+            </form>
+          )}
         </>
       )}
     </Page>
@@ -319,8 +414,8 @@ export function DepositPage(props: {
       </dl>
       <p>
         {gear.loanId && `This ends the loan to ${gear.depositor}. `}
-        Nobody becomes responsible for it by leaving it or by recording this. Everyone with a role in the stash can then see and take
-        it.
+        Nobody becomes responsible for it by leaving it or by recording this. Everyone with a role in the stash can then see it
+        {gear.fill ? ", but needs a permission to take it." : " and take it."}
       </p>
       <form method="post" action={`${path}/${gear.id}`} autocomplete="off">
         <input type="hidden" name="id" value={crypto.randomUUID()} />
@@ -844,6 +939,7 @@ export function ItemPage(props: {
     weight: item.weightGrams?.toString(),
     distinction: item.distinction,
     condition: item.condition,
+    ...typedSupply(item),
     holder: item.holder && "owner",
     location: item.location,
     seen: item.lastChange,
@@ -952,7 +1048,7 @@ export function ItemPage(props: {
               How many to split off
               <input name="pieces" value="1" type="number" min="1" max={mostToSplit} required />
             </label>
-            <DifferenceFields typed={item} />
+            <DifferenceFields typed={{ ...item, ...typedSupply(item) }} />
             <button>Split off</button>
           </form>
         </>
@@ -1001,6 +1097,11 @@ function partsOf(item: Item) {
   return `, ${new Intl.ListFormat("en-GB").format(parts.filter((part) => part !== false))}`;
 }
 
+/** The supply form's fields for what is recorded about the gear. */
+function typedSupply({ fill, amountGrams, amountBasis }: Supply) {
+  return { fill, amount: amountGrams?.toString(), estimated: amountBasis === "estimated" && "on" };
+}
+
 /** `parts` says where the pieces are. */
 function PieceFacts({ gear, parts }: { gear: Gear; parts?: string }) {
   const { count, weightGrams, distinction } = gear;
@@ -1010,6 +1111,12 @@ function PieceFacts({ gear, parts }: { gear: Gear; parts?: string }) {
         <>
           <dt>Sets it apart</dt>
           <dd>{distinction}</dd>
+        </>
+      )}
+      {gear.fill && (
+        <>
+          <dt>Amount left</dt>
+          <dd>{amountLeft(gear)}</dd>
         </>
       )}
       <dt>Count</dt>
@@ -1255,6 +1362,9 @@ interface TypedItem {
   weight?: unknown;
   distinction?: unknown;
   condition?: unknown;
+  fill?: unknown;
+  amount?: unknown;
+  estimated?: unknown;
   holder?: unknown;
   location?: unknown;
   /** The item's `lastChange` when the form was opened. */
@@ -1351,6 +1461,48 @@ function DifferenceFields({ typed }: { typed?: TypedItem }) {
         />
       </label>
       <ConditionField label="Condition" chosen={typed?.condition} />
+      <label>
+        Supply that gets used up
+        <select name="fill">
+          <option value="">No, other gear</option>
+          <FillOptions chosen={typed?.fill} />
+        </select>
+      </label>
+      <AmountFields typed={typed} />
+    </>
+  );
+}
+
+function FillOptions({ chosen }: { chosen: unknown }) {
+  return (
+    <>
+      {Object.entries(fillNames).map(([fill, name]) => (
+        <option value={fill} selected={chosen === fill}>
+          {name}
+        </option>
+      ))}
+    </>
+  );
+}
+
+function AmountFields({ typed }: { typed?: Pick<TypedItem, "amount" | "estimated"> }) {
+  return (
+    <>
+      <label>
+        Grams left in one piece
+        <input
+          name="amount"
+          value={text(typed?.amount)}
+          type="number"
+          min="1"
+          max={heaviestGrams}
+          placeholder="Only for supplies, empty if unknown"
+        />
+      </label>
+      <label class="check">
+        <input type="checkbox" name="estimated" checked={typed?.estimated === "on"} />
+        This amount is an estimate
+      </label>
     </>
   );
 }
@@ -1372,14 +1524,28 @@ function ConditionField({ label, chosen }: { label: string; chosen: unknown }) {
 }
 
 const conditionNames: Record<Condition, string> = { good: "Good", worn: "Worn", broken: "Broken", spoiled: "Spoiled" };
+const fillNames: Record<NonNullable<Supply["fill"]>, string> = { full: "Full", partial: "Partly used" };
 
 /** What pages show of pieces that belong together, whether the person owns or borrows them. */
-type Gear = Pick<Item, "name" | "count" | "weightGrams" | "distinction" | "condition" | "photoKey">;
+type Gear = Pick<Item, "name" | "count" | "weightGrams" | "distinction" | "condition" | "photoKey"> & Supply;
 
 /** What tells the gear apart from other gear with the same name. */
-function setsApart({ count, distinction, condition }: Gear) {
-  return [count > 1 && `${count} pieces`, distinction, condition && conditionNames[condition]].filter(Boolean).join(" · ");
+function setsApart(gear: Gear) {
+  const { count, distinction, condition } = gear;
+  const facts = [count > 1 && `${count} pieces`, distinction, condition && conditionNames[condition], amountLeft(gear)];
+  return facts.filter(Boolean).join(" · ");
 }
+
+/** Whether a supply is full, and what is left in its pieces. Undefined for other gear. */
+function amountLeft({ count, fill, amountGrams, amountBasis }: Gear) {
+  if (!fill) return undefined;
+  if (amountGrams === null) return `${fillNames[fill]}, unknown amount`;
+  const isEstimate = amountBasis === "estimated";
+  const amounts = [`${grams(amountGrams, isEstimate)}${count > 1 ? " each" : ""}`, count > 1 && `${grams(count * amountGrams, isEstimate)} together`];
+  return [fillNames[fill], ...amounts].filter(Boolean).join(", ");
+}
+
+const grams = (amount: number, isEstimate: boolean) => (isEstimate ? `about ${amount} g (estimate)` : `${amount} g`);
 
 function Day({ seconds }: { seconds: number }) {
   const moment = new Date(seconds * 1000).toISOString();

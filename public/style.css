@@ -39,6 +39,11 @@ label {
   gap: 0.25rem;
 }
 
+.check {
+  display: flex;
+  align-items: center;
+}
+
 form {
   gap: 1rem;
   margin-block: 1rem;

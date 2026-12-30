@@ -2,7 +2,8 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { isConnected } from "./agents";
 import {
-  changeStoredCondition,
+  cannotTake,
+  changeStored,
   confirmStoredSighting,
   deposit as recordDeposit,
   findDepositable,
@@ -11,6 +12,7 @@ import {
   listStored,
   noDay,
   notInStash,
+  onlySupplies,
   readDay,
   withdraw,
   type DepositableGear,
@@ -21,17 +23,19 @@ import { describeFailure } from "./failures";
 import {
   addItem,
   availability,
-  changeCondition,
+  changeState,
   conditions,
   confirmSighting,
   countProblem,
   editItem,
+  fills,
   findItem,
   heaviestGrams,
   highestCount,
   holderOf,
   listItems,
   longestText,
+  noSupply,
   onHand,
   openPhoto,
   splitItem,
@@ -40,6 +44,7 @@ import {
   type Item,
   type ItemEntry,
   type Loan,
+  type Supply,
 } from "./inventory";
 import { readJpeg } from "./jpeg";
 import { addKit, editKit, findKit, listKits, readKitEntry } from "./kits";
@@ -74,6 +79,7 @@ import {
   type OwnedTable,
   type Space,
 } from "./spaces";
+import { suggestSupply, supplyTotals } from "./supplies";
 
 /** Answers a tool call with the reason why nothing was read or changed. */
 class Refused extends Error {}
@@ -84,6 +90,15 @@ const longestPhotoSide = 1280;
 const fact = z.string().trim().min(1).max(longestText).nullable();
 const condition = z.enum(conditions).nullable().describe("null when it is unknown");
 const distinction = fact.describe("What sets the pieces apart from similar gear, such as '60 m, dynamic'");
+const suppliesLeft = z
+  .strictObject({
+    fill: z.enum(fills).describe("partial when some of it is used up"),
+    amountGrams: z.int().min(1).max(heaviestGrams).nullable().describe("What is left in one piece. null when it is unknown, never 0."),
+    amountBasis: z.enum(["measured", "estimated"]).nullable().describe("estimated for any guess. null while the amount is unknown."),
+  })
+  .refine(({ amountGrams, amountBasis }) => (amountGrams === null) === (amountBasis === null), {
+    error: "Say whether the amount is measured or estimated, and only if there is one.",
+  });
 const itemFields = {
   name: z.string().trim().min(1).max(longestText),
   count: z.int().min(1).max(highestCount).describe("How many identical pieces the item stands for"),
@@ -93,6 +108,7 @@ const itemFields = {
   heldByOwner: z
     .boolean()
     .describe("Whether the owner has the pieces on hand, which are neither lent nor in a stash. Only for the person's own items. false when it is unknown."),
+  supply: suppliesLeft.nullable().describe("What is left of something that gets used up, such as gas or tea. null for other gear."),
   location: fact.describe("Where the pieces on hand are. null when it is unknown. Gear in a stash is at that stash, whatever this says."),
 };
 const kitItems = z.array(z.string()).describe("The identifiers of all the items in the kit, each once");
@@ -178,6 +194,11 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     return gear.isInStash ? gear : refuse(notInStash);
   }
 
+  async function listInStash(id: string) {
+    const space = await findSpace(db, person, id);
+    return space?.kind === "stash" ? listStored(db, person, space) : refuse(nothingToSee);
+  }
+
   async function askFor(change: SensitiveChange) {
     const refusal = await requestChange(db, person, agentId, change);
     if (refusal) refuse(refusal.problem);
@@ -215,8 +236,8 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     { space: z.string(), ...z.object(itemFields).partial().shape, name: itemFields.name },
     async ({ space, ...facts }) => {
       const owner = toManage(await openInventory(space));
-      const unknown = { count: 1, weightGrams: null, distinction: null, condition: null, heldByOwner: false, location: null };
-      const entry = { ...unknown, photo: null, ...facts };
+      const unknown = { count: 1, weightGrams: null, distinction: null, condition: null, heldByOwner: false, location: null, ...noSupply };
+      const entry = { ...unknown, photo: null, ...withSupply(facts) };
       refuseHolder(owner, entry);
       const id = crypto.randomUUID();
       await addItem(env, owner, id, entry);
@@ -228,7 +249,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     "update_item",
     "Changes facts about an item. What you leave out stays as it is.",
     { item: z.string(), version, ...z.object(itemFields).partial().shape },
-    async ({ item, version, ...changes }) => updateItem(item, version, changes),
+    async ({ item, version, ...changes }) => updateItem(item, version, withSupply(changes)),
   );
 
   addTool(
@@ -258,7 +279,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     { item: z.string(), version, condition },
     async ({ item, version, condition }) => {
       const owner = await ownerOf("items", item);
-      if (!(await changeCondition(db, owner, item, condition, changeOf(version)))) refuse(changedSince("item"));
+      if (!(await changeState(db, owner, item, { condition }, changeOf(version)))) refuse(changedSince("item"));
       return readItem(owner, item);
     },
   );
@@ -276,13 +297,20 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
 
   addTool(
     "split_item",
-    "Makes some of an item's pieces an item of their own, in the same kits, for example when one of them is worn.",
-    { item: z.string(), version, pieces: itemFields.count, distinction: distinction.optional(), condition: condition.optional() },
+    "Makes some of an item's pieces an item of their own, in the same kits, for example when one of them is worn or partly used.",
+    {
+      item: z.string(),
+      version,
+      pieces: itemFields.count,
+      distinction: distinction.optional(),
+      condition: condition.optional(),
+      supply: itemFields.supply.optional(),
+    },
     async ({ item, version, pieces, ...difference }) => {
       const owner = toManage(await ownerOf("items", item));
       const whole = (await findItem(db, owner, item)) ?? refuse(nothingToSee);
       const newId = crypto.randomUUID();
-      await splitItem(env, owner, item, { ...whole, ...difference, newId, pieces, seen: version });
+      await splitItem(env, owner, item, { ...whole, ...withSupply(difference), newId, pieces, seen: version });
       const split = await findItem(db, owner, newId);
       if (!split) refuse("Nothing was split. Either the item changed after you read it, or no piece would have stayed, or too few are on hand. Read it again.");
       return describeItem(owner, split);
@@ -415,11 +443,11 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
 
   addTool(
     "withdraw",
-    "Records that the person took pieces out of a stash. They become their holder, and the owner stays the same.",
+    "Records that the person took pieces out of a stash. They become their holder, and the owner stays the same. Supplies of others need a permission in Zaino, which canTake tells.",
     { deposit: z.string(), version, pieces: itemFields.count },
     async ({ deposit, version, pieces }) => {
       const gear = await readStored(deposit);
-      if (!gear.canTake) refuse(notInStash);
+      if (!gear.canTake) refuse(cannotTake(gear));
       if (!(await withdraw(db, person, deposit, { newId: crypto.randomUUID(), pieces, seen: version }))) {
         refuse("Nothing was taken. Either the gear changed after you read it, or fewer pieces are there. Read it again.");
       }
@@ -442,8 +470,45 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     "Changes the condition of all pieces of a deposit. The answer can have a new identifier, because pieces that differ are kept apart.",
     { deposit: z.string(), version, condition },
     async ({ deposit, version, condition }) => {
-      const changed = await changeStoredCondition(env, person, await openInStash(deposit), condition, changeOf(version));
+      const gear = await openInStash(deposit);
+      const changed = await changeStored(env, person, gear, gear.count, { condition }, changeOf(version));
       return changed ? describeStored(changed) : refuse(changedSince("gear"));
+    },
+  );
+
+  addTool(
+    "change_stored_amount",
+    "Records what is left in some pieces of a supply in a stash. The answer can have a new identifier, because pieces that differ are kept apart.",
+    { deposit: z.string(), version, pieces: itemFields.count, supply: suppliesLeft },
+    async ({ deposit, version, pieces, supply }) => {
+      const gear = await openInStash(deposit);
+      if (!gear.fill) refuse(onlySupplies);
+      const changed = await changeStored(env, person, gear, pieces, supply, changeOf(version));
+      return changed
+        ? describeStored(changed)
+        : refuse("Nothing was saved. Either the gear changed after you read it, or fewer pieces are there. Read it again.");
+    },
+  );
+
+  addTool(
+    "list_supply_totals",
+    "Lists how much of each kind of supply in a stash can be used. knownGrams leaves out missingAmounts pieces, and isEstimate says that it contains a guess.",
+    { stash: z.string() },
+    async ({ stash }) => supplyTotals(await listInStash(stash)),
+  );
+
+  addTool(
+    "suggest_supply",
+    "Finds the oldest usable supplies of a kind in a stash, which should be used first. null when there are none.",
+    {
+      stash: z.string(),
+      kind: z.string().describe("The name of the supply, as in list_supply_totals"),
+      distinction: z.string().optional().describe("What has to set it apart, exactly as recorded. Leave it out if anything will do."),
+      fill: z.enum(fills).optional().describe("Whether it has to be full or partial. Leave it out if either will do."),
+    },
+    async ({ stash, ...wanted }) => {
+      const gear = suggestSupply(await listInStash(stash), wanted);
+      return gear ? describeStored(gear) : null;
     },
   );
 
@@ -552,6 +617,11 @@ function refuse(reason: string): never {
   throw new Refused(reason);
 }
 
+/** The same facts with the supply's among them. A supply that is left out stays out. */
+function withSupply<Facts extends { supply?: Supply | null }>({ supply, ...facts }: Facts) {
+  return supply === undefined ? facts : { ...facts, ...(supply ?? noSupply) };
+}
+
 const toManage = (space: Space) => (canManage(space) ? space : refuse(onlyAdministrators));
 
 function refuseHolder(owner: Space, { heldByOwner }: Pick<ItemEntry, "heldByOwner">) {
@@ -573,9 +643,10 @@ function describeItems(owner: Space, items: Item[]) {
 
 /** What an agent sees of an item. The key of its photo stays on the server. */
 function describeItem(owner: Space, item: Item) {
-  const { photoKey, lastCheckedAt, lastChange, loans, withdrawals, ...facts } = item;
+  const { photoKey, lastCheckedAt, lastChange, loans, withdrawals, fill, amountGrams, amountBasis, ...facts } = item;
   return {
     ...facts,
+    supply: describeSupply(item),
     owner: owner.name,
     holder: holderOf(item),
     onHand: onHand(item),
@@ -594,15 +665,27 @@ function describeLoan({ id, holder, count, lentAt, lastChange }: Loan) {
 }
 
 /** What the holder's agent sees of a loan. */
-function describeBorrowed({ photoKey, lentAt, lastChange, ownerId: _, lostSpace, ...facts }: BorrowedGear) {
-  return { ...facts, hasPhoto: photoKey !== null, since: moment(lentAt), canHandOver: lostSpace === null, version: lastChange };
+function describeBorrowed(loan: BorrowedGear) {
+  const { photoKey, lentAt, lastChange, ownerId: _, lostSpace, fill, amountGrams, amountBasis, ...facts } = loan;
+  return {
+    ...facts,
+    supply: describeSupply(loan),
+    hasPhoto: photoKey !== null,
+    since: moment(lentAt),
+    canHandOver: lostSpace === null,
+    version: lastChange,
+  };
 }
+
+/** What is left of a supply, in the form in which agents record it. null for other gear. */
+const describeSupply = ({ fill, amountGrams, amountBasis }: Supply) => fill && { fill, amountGrams, amountBasis };
 
 /** What an agent sees of gear in a stash. The identifiers of its item and its owner stay on the server. */
 function describeStored(gear: StoredGear) {
   const { id, stash, owner, name, count, weightGrams, distinction, condition, depositor, recorder, depositedOn, lastHolder } = gear;
   return {
     ...{ id, stash, owner, name, count, weightGrams, distinction, condition, depositor, recorder, depositedOn, lastHolder },
+    supply: describeSupply(gear),
     responsible: null, // Nobody is while it is stored.
     lastChecked: gear.lastCheckedAt && moment(gear.lastCheckedAt),
     availability: usability(condition),
@@ -618,6 +701,7 @@ function describeDepositable(gear: DepositableGear) {
   const { id, owner, name, count, weightGrams, distinction, condition, depositor } = gear;
   return {
     ...{ id, owner, name, count, weightGrams, distinction, condition, depositor },
+    supply: describeSupply(gear),
     lent: gear.loanId !== null,
     allowedBy: gear.giver,
     hasPhoto: gear.photoKey !== null,

@@ -37,6 +37,7 @@ test("Ada's agent lends Bo two of six carabiners, and Bo's agent sees just those
       name: "Example carabiner",
       count: 2,
       weightGrams: 50,
+      supply: null,
       distinction: null,
       condition: "good",
       hasPhoto: true,

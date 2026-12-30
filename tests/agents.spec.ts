@@ -51,6 +51,7 @@ test("Ada connects an agent, which reads her phone edit and changes only the con
         name: "Example lamp",
         count: 1,
         weightGrams: null,
+        supply: null,
         distinction: null,
         condition: "good",
         holder: "Ada",

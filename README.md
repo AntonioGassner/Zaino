@@ -33,7 +33,7 @@ Only someone at this computer can start an association or a stash, because it ne
 
 The administrators then open it in the app and use **Access** to add contributors or other administrators by their personal codes, and to revoke access. The code only names a person and opens nothing. The last administrator cannot be removed, until it is decided who may appoint a successor.
 
-What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. In a stash they also record deposits and withdrawals. Only administrators change anything else.
+What each role can do is a [default to try](docs/requirements.md#defaults-to-try). Contributors see an association's items, photos, kits and lender notes, confirm sightings and change conditions. In a stash they also record deposits, withdrawals and what is left of supplies. Only administrators change anything else.
 
 ### Lend and borrow gear
 
@@ -53,9 +53,21 @@ A stash holds gear of several owners. Open it under **Associations and stashes**
 
 For the last one, whoever has the gear or manages it in its inventory opens it, presses **Let someone record that you left it in a stash** and enters your personal code. That covers one deposit of that gear and shows you nothing else of its owner's. They can take it back until you use it, and it ends for good when too few pieces are left on hand, the gear changes hands or its owner is corrected, or they lose the access that let them give it. An agent cannot give this permission.
 
-A deposit keeps the owner, who left the gear, who recorded it and the day apart. It ends the loan of whoever left borrowed gear and makes nobody responsible while the gear is stored. Everyone with a role in the stash can check the gear, change its condition and take it with **I have taken it**, which makes them its holder. If only some of an owner's identical pieces are stored and their condition changes, they become an item of their own.
+A deposit keeps the owner, who left the gear, who recorded it and the day apart. It ends the loan of whoever left borrowed gear and makes nobody responsible while the gear is stored. Everyone with a role in the stash can check the gear, change its condition and take it with **I have taken it**, which makes them its holder. [Supplies](#keep-supplies-in-a-stash) of others need a permission too. If only some of an owner's identical pieces are stored and their condition changes, they become an item of their own.
 
 Owners find their gear under **Gear in stashes** and can take it back without a role in the stash, but see nothing else there. Its item page keeps who took it. Someone who loses access to a stash can still see and return what they took. All of this is provisional, and gear borrowed from someone without an account cannot be deposited yet.
+
+### Keep supplies in a stash
+
+Gas, tea and anything else that gets used up is a supply. Set **Supply that gets used up** on the item page to **Full** or **Partly used**, and give the grams left in one piece if you know them. Check **This amount is an estimate** for a guess. Zaino then marks the amount and every total that contains it.
+
+Each deposit of supplies is a batch with its own owner, day and condition. The stash page shows what can be used of each kind, which are the supplies with the same name. It suggests the oldest batch that is usable, and full or partly used if you ask for that. Supplies that are spoiled, broken or of unknown condition stay in the list and count for neither. If you see that some of a supply is gone, open it and press **Save what is left**.
+
+A role in the stash is not enough to take the supplies of others, not even for its administrators. Until it is decided when people may use them, only someone at this computer can allow it for one person and one deposit:
+
+`npm run supply:permit -- <deposit> <code>`
+
+The deposit is the last part of the address of its page, and the code is the personal code of whoever may take it. Add `--end` before the deposit to end the permission. It also ends when that person loses access to the stash or the owner is corrected. Pieces that become an item of their own, because their condition or amount changed, need a new one. Owners take back their own supplies without a permission.
 
 ### Connect an agent
 

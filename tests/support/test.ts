@@ -2,6 +2,7 @@ import { expect, test as base, type APIRequestContext, type Locator, type Page, 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { spaceStatements } from "../../scripts/add-space.ts";
+import { permitStatement } from "../../scripts/permit-supply.ts";
 import { alter, initialize, startApp, temporaryState, type App } from "./app.ts";
 import { startProvider, type Flaw, type Person, type Provider } from "./provider.ts";
 
@@ -64,11 +65,14 @@ export async function signIn(page: Page, person: Person) {
 }
 
 /** What the item form sends when only a name is filled in, with changes. */
-export function itemEntry(changes: Partial<Record<keyof typeof emptyEntry, string>> = {}) {
+export function itemEntry(changes: Partial<Record<keyof typeof emptyEntry | "estimated", string>> = {}) {
   return { ...emptyEntry, ...changes };
 }
 
-const emptyEntry = { name: "Example lamp", count: "1", weight: "", distinction: "", condition: "", holder: "", location: "" };
+const emptyEntry = {
+  ...{ name: "Example lamp", count: "1", weight: "", distinction: "", condition: "", holder: "", location: "" },
+  ...{ fill: "", amount: "" },
+};
 
 interface Choices {
   count?: string;
@@ -138,7 +142,7 @@ export async function openForm(owner: APIRequestContext, path: string) {
 
 /** The hidden fields of the item's split form, with an entry that splits off one worn piece. */
 export async function openSplitForm(owner: APIRequestContext, item: string) {
-  return { ...(await openForm(owner, item)), pieces: "1", distinction: "", condition: "worn" };
+  return { ...(await openForm(owner, item)), pieces: "1", distinction: "", condition: "worn", fill: "", amount: "" };
 }
 
 export function hiddenFields(page: string): Record<string, string> {
@@ -253,6 +257,32 @@ export async function depositDirectly(recorder: APIRequestContext, stash: string
   const recorded = await recorder.post(path, { form: { ...(await openForm(recorder, path)), pieces, day } });
   expect(recorded.status()).toBe(200);
   return new URL(recorded.url()).pathname;
+}
+
+/** Lets someone take the supplies of the deposit at this path, as `npm run supply:permit` does. */
+export async function permitTaking(app: App, deposit: string, taker: APIRequestContext) {
+  alter(app, "d1/miniflare-D1DatabaseObject", permitStatement(deposit.split("/").at(-1)!, await personalCode(taker)));
+}
+
+/**
+ * A stash of Dia's to which Cy contributes, with the paths of its deposits. Ada left two full canisters in March and one in
+ * June. Bo left a partly used one with an estimate and spoiled tea before that.
+ */
+export async function stockStash(app: App, { ada, bo, cy, dia }: Record<Lowercase<Person>, APIRequestContext>) {
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  await giveAccess(dia, stash, cy);
+  const leave = async (owner: APIRequestContext, item: string, name: string, pieces: string, day: string) => {
+    await permitDirectly(owner, item, dia);
+    return depositDirectly(dia, stash, name, pieces, day);
+  };
+  const full = { name: "Example canister", count: "3", condition: "good", fill: "full", amount: "230" };
+  const canisters = await addItemDirectly(ada, full, redPhoto);
+  const older = await leave(ada, canisters, "Example canister", "2", "2026-03-05");
+  const newer = await leave(ada, canisters, "Example canister", "1", "2026-06-10");
+  const partial = { ...full, count: "1", fill: "partial", amount: "100", estimated: "on" };
+  const bos = await leave(bo, await addItemDirectly(bo, partial), "Example canister", "1", "2026-02-01");
+  const tea = await leave(bo, await addItemDirectly(bo, { name: "Example tea", condition: "spoiled", fill: "full" }), "Example tea", "1", "2026-01-15");
+  return { stash, canisters, older, newer, bos, tea };
 }
 
 /** Takes pieces of a deposit with direct requests, and returns the path of the loan if the taker does not own them. */

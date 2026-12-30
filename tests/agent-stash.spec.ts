@@ -31,7 +31,7 @@ test("Dia's agent records Bo's deposit, Cy's agent checks and takes the rope, an
   const space = idOf(stash);
 
   const [gear] = await use(dias, "list_depositable");
-  const known = { owner: "Example Club", name: "Example rope", count: 1, weightGrams: 3600, distinction: null, condition: "good", hasPhoto: true };
+  const known = { owner: "Example Club", name: "Example rope", count: 1, weightGrams: 3600, distinction: null, condition: "good", supply: null, hasPhoto: true };
   expect(gear).toEqual({ ...known, id: expect.any(String), lent: true, depositor: "Bo", allowedBy: "Bo", version: "" });
   const day = "2026-03-05";
   expect(await refusal(cys, "deposit", { stash: space, gear: gear.id, version: "", pieces: 1, day })).toBe(nothing);
