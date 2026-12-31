@@ -30,6 +30,14 @@ _Avoid_: Condition
 The date someone last saw an item and confirmed its details. It is different from the date it was deposited.
 _Avoid_: Last updated, deposited
 
+**Import**:
+Adding gear from a list to one inventory after a preview of what is new, matching or uncertain. Repeating it adds no item twice and replaces no detail unless someone chooses that.
+_Avoid_: Sync, restore
+
+**PC backup**:
+An encrypted file with the records, photos and access of everyone in Zaino, kept to restore them together into an empty copy.
+_Avoid_: Backup alone, which is an offer, and export
+
 ### People and responsibility
 
 **Owner** (proprietario):
@@ -56,6 +64,10 @@ _Avoid_: Expedition master, owner
 A person with ongoing access to an association or a stash who helps keep its records current.
 _Avoid_: Participant, guest
 
+**Agent**:
+A program that reads and changes records through MCP as the person who connected it, within that person's access.
+_Avoid_: Bot, contributor
+
 **Lender note**:
 A record of gear someone may be willing to lend. A personal note stays private, while a note made for an association is visible within that association.
 _Avoid_: Offer, commitment
@@ -69,6 +81,10 @@ _Avoid_: Inventory, shared floor, camp
 **Deposit**:
 The record of who left what in a stash and when. The person who writes the record may not be the person who left the items.
 _Avoid_: Donation, return
+
+**Supply**:
+An item that gets used up, such as gas or tea, full or partly used. What is left of it is measured or estimated.
+_Avoid_: Stock, consumable gear
 
 **Batch**:
 Supplies of the same kind that share an owner, deposit date and condition. Older batches stay separate from newer ones.

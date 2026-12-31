@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.dev.vars
+test-results/
+*.key
+*.backup
+*.backup.partial

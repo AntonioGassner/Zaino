@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zaino",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "assets": { "directory": "public" },
+  "dev": { "port": 8787 },
+  "vars": {
+    "OIDC_ISSUER": "https://accounts.google.com",
+    "FIXTURE_SIGN_IN": "off"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "zaino",
+      // No hosted database is approved. One would need its own ID here.
+      "database_id": "local-only"
+    }
+  ],
+  // Wrangler serves local objects to anyone who knows their key, so photo keys never leave the server.
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "zaino-photos" }]
+}
