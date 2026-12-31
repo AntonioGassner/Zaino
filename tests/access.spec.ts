@@ -1,4 +1,7 @@
 import type { APIResponse } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { agentKey } from "./support/agent.ts";
+import { readRows } from "./support/app.ts";
 import { exampleSettings, flaws } from "./support/provider.ts";
 import {
   addItemDirectly,
@@ -298,6 +301,29 @@ test("the local app offers no way to its database around sign-in", async ({ requ
   const databases = await request.get("/cdn-cgi/local/explorer/api/d1/database");
 
   expect(databases.status()).toBe(404);
+});
+
+test("sign-ins and agent keys are stored only as hashes, and scripts cannot read the cookie of a sign-in", async ({ app, ada }) => {
+  const key = await agentKey(ada);
+  const cookie = (await ada.storageState()).cookies.find(({ name }) => name === "__Host-session")!;
+  expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax", path: "/" });
+  const rows = JSON.stringify([readRows(app, "SELECT * FROM sessions"), readRows(app, "SELECT * FROM agents")]);
+  for (const secret of [cookie.value, key]) {
+    expect(rows).not.toContain(secret);
+    expect(rows).toContain(createHash("sha256").update(secret).digest("hex"));
+  }
+});
+
+test("what someone types is kept as text, and pages run only the app's own scripts", async ({ ada }) => {
+  const typed = `Example'); DROP TABLE items; -- "><script>alert(1)</script>`;
+  const lamp = await addItemDirectly(ada, { name: typed, distinction: typed, location: typed });
+  const page = await ada.get(lamp);
+  expect(await page.text()).not.toContain("<script>alert");
+  expect(await page.text()).toContain("Example&#39;); DROP TABLE items; -- &quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
+  const policy = page.headers()["content-security-policy"];
+  for (const rule of ["default-src 'none'", "script-src 'self'", "form-action 'self'", "frame-ancestors 'none'"]) expect(policy).toContain(rule);
+  expect(page.headers()["cache-control"]).toBe("no-store");
+  expect(await (await ada.get("/")).text()).toContain("0 g known, 1 weight missing");
 });
 
 test("nothing that Ada's browser receives opens her photo around sign-in", async ({ ada, request }) => {

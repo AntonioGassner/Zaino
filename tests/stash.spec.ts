@@ -79,6 +79,32 @@ test("Dia records that Bo left the club's rope, which keeps its owner, ends his 
   expect(await (await cy.get(`${club}/lent`)).text()).toContain("Nothing is lent");
 });
 
+test("a deposit, a permission and a withdrawal that fail are logged without anything private", async ({ app, ada, dia }) => {
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  const pot = await addItemDirectly(dia, { name: "Example pot", count: "2", location: "Example shed" });
+  const deposit = await depositDirectly(dia, stash, "Example pot");
+  const [form, permission] = [await depositForm(dia, stash, "Example pot"), `/gear/${idOf(pot)}/permission`];
+  const code = await personalCode(ada);
+  const entries = [
+    [form, { ...(await openForm(dia, form)), pieces: "1", day: "2026-03-05" }],
+    [permission, { ...(await openForm(dia, permission)), person: code, pieces: "1" }],
+    [`${deposit}/withdraw`, { ...(await openForm(dia, deposit)), pieces: "1" }],
+  ] as const;
+  const earlier = app.log().length;
+  const tables = ["deposits", "deposit_permissions", "withdrawals"];
+  const triggers = tables.map((table) => `CREATE TRIGGER no_${table} BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'full'); END;`);
+  alter(app, "d1/miniflare-D1DatabaseObject", triggers.join(""));
+  for (const [path, sent] of entries) {
+    const failure = await dia.post(path, { form: sent });
+    expect(failure.status(), path).toBe(500);
+    expect(await failure.text()).not.toMatch(/Example|D1_ERROR|Dia/);
+  }
+  alter(app, "d1/miniflare-D1DatabaseObject", tables.map((table) => `DROP TRIGGER no_${table};`).join(""));
+  await expect.poll(() => app.log().slice(earlier).match(/D1_ERROR/g)?.length).toBeGreaterThanOrEqual(3);
+  expect(app.log().slice(earlier)).not.toMatch(/Example|Dia|Ada/);
+  expect(app.log().slice(earlier)).not.toContain(code);
+});
+
 test("a sighting at the stash leaves the deposit date, and a broken drill stays there and in Ada's inventory", async ({ page, app, ada, cy, dia }) => {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
   await giveAccess(dia, stash, cy);

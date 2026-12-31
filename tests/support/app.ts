@@ -97,13 +97,27 @@ export async function startApp(state: string, provider: Provider, changes: NodeJ
   };
 }
 
-/** Changes the local database, or the index of the photo bucket, while the app runs. */
-export function alter(app: Pick<App, "state">, store: "d1/miniflare-D1DatabaseObject" | "r2/miniflare-R2BucketObject", sql: string) {
+type Store = "d1/miniflare-D1DatabaseObject" | "r2/miniflare-R2BucketObject";
+
+function openStore(app: Pick<App, "state">, store: Store) {
   const directory = join(app.state, "v3", store);
   const file = readdirSync(directory).find((name) => /^[\da-f]{64}\.sqlite$/.test(name))!;
-  const database = new DatabaseSync(join(directory, file));
+  return new DatabaseSync(join(directory, file));
+}
+
+/** Changes the local database, or the index of the photo bucket, while the app runs. */
+export function alter(app: Pick<App, "state">, store: Store, sql: string) {
+  const database = openStore(app, store);
   database.exec(sql);
   database.close();
+}
+
+/** Reads the local database while the app runs. */
+export function readRows(app: Pick<App, "state">, sql: string) {
+  const database = openStore(app, "d1/miniflare-D1DatabaseObject");
+  const rows = database.prepare(sql).all();
+  database.close();
+  return rows;
 }
 
 /** How many photos are in the bucket, whether or not an item uses them. */
