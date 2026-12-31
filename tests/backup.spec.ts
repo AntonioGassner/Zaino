@@ -633,6 +633,20 @@ test("a backup is saved whole or not at all, and never over another file", async
   expect(misfit.output).toContain("up to 0013_held_pieces.sql");
 });
 
+test("a database whose tables were changed by hand gives no backup, because no copy would take it", async ({ recovery }) => {
+  const { files, source } = recovery;
+  using copy = copyOf(source);
+  const backup = join(files.directory, "changed.backup");
+  for (const change of ["CREATE TABLE scratch (note TEXT)", "DROP TABLE scratch; ALTER TABLE kits ADD COLUMN scratch TEXT"]) {
+    alter({ state: copy.path }, "d1/miniflare-D1DatabaseObject", change);
+    const refused = runScript("backup:save", copy.path, files.saveKey, backup);
+    expect.soft(refused.status, change).toBe(1);
+    expect.soft(refused.output, change).toContain("Nothing was saved, because this database does not have exactly the tables and columns");
+    expect.soft(refused.output, change).not.toMatch(privateContent);
+    expect.soft(existsSync(backup), change).toBe(false);
+  }
+});
+
 test("a backup has its name only once it is whole, even if the computer stops while it is saved", async () => {
   using directory = temporaryState();
   const path = join(directory.path, "zaino.backup");

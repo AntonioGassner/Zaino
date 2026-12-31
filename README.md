@@ -131,7 +131,7 @@ After losing the original, leave out `--persist-to` and restore into the empty d
 
 **What comes back.** Everything as it was when the backup was saved, including who can open what. Someone whose access was revoked after that has it again, so revoke it again before you let people in. Sign-ins, agents with their keys and requests, and open import previews are not in a backup. Everyone signs in again and connects their agents again.
 
-**What can go wrong.** A damaged or incomplete backup, one with other tables or columns than Zaino restores, the wrong key, or a copy that already has records restores nothing. If a restore is interrupted by a power cut, delete that copy and start again with an empty one.
+**What can go wrong.** A damaged or incomplete backup, one with other tables or columns than Zaino restores, the wrong key, or a copy that already has records restores nothing. Zaino does not save a backup from a database whose tables were changed by hand so that no copy would take it. If a restore is interrupted by a power cut, delete that copy and start again with an empty one.
 
 **Whom you have to trust.**
 

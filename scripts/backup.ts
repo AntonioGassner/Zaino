@@ -2,6 +2,7 @@ import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { createPrivateKey, createPublicKey, randomUUID, type KeyObject } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { getPlatformProxy } from "wrangler";
 import { CannotOpen, createKeys, open, Refusal, seal } from "./sealed-file.ts";
@@ -30,20 +31,36 @@ async function openStorage(persistTo = ".wrangler/state") {
   return { ...env, [Symbol.asyncDispose]: dispose };
 }
 
+/** Every column of the tables that belong in a backup. The other tables are those above and the ones of D1 and SQLite. */
+const backedUpColumns = `SELECT tables.name AS "table", columns.name FROM sqlite_master AS tables JOIN pragma_table_info(tables.name) AS columns
+  WHERE tables.type = 'table' AND tables.name NOT IN ('d1_migrations', '${leftOut.join("', '")}')
+    AND tables.name NOT GLOB 'sqlite_*' AND tables.name NOT GLOB '_cf_*'
+  ORDER BY tables.name, cid`;
+
+interface Column {
+  table: string;
+  name: string;
+}
+
+/** The tables with the names of their columns. */
+const byTable = (columns: Column[]) =>
+  new Map([...Map.groupBy(columns, ({ table }) => table)].map(([table, found]) => [table, found.map(({ name }) => name)]));
+
 /** The tables that belong in a backup with the columns of each, and the migrations that made them. */
 async function readSchema(db: D1Database) {
-  const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all<{ name: string }>();
-  const names = results.map(({ name }) => name);
-  if (!names.includes("d1_migrations")) {
+  if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'd1_migrations'").first())) {
     throw new Refusal("There is no Zaino database here. Check --persist-to, or create the database with npm run db:init.");
   }
   const migrations = await db.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{ name: string }>();
-  const tables = names.filter((name) => !["d1_migrations", ...leftOut].includes(name) && !/^(sqlite|_cf)_/.test(name));
-  const columns = await db.batch<{ name: string }>(tables.map((table) => db.prepare(`PRAGMA table_info(${table})`)));
-  return {
-    tables: new Map(tables.map((table, index) => [table, columns[index].results.map(({ name }) => name)])),
-    migrations: migrations.results.map(({ name }) => name),
-  };
+  const columns = await db.prepare(backedUpColumns).all<Column>();
+  return { tables: byTable(columns.results), migrations: migrations.results.map(({ name }) => name) };
+}
+
+/** The tables of an empty copy with these migrations, into which a backup has to fit. */
+function tablesOfEmptyCopy(migrations: string[]) {
+  using db = new DatabaseSync(":memory:");
+  for (const name of migrations) db.exec(readFileSync(join(import.meta.dirname, "../migrations", name), "utf8"));
+  return byTable(db.prepare(backedUpColumns).all() as unknown as Column[]); // The query selects these two names, which are never empty.
 }
 
 /** Whether the backup has these tables and no others, and every row has all the columns of its table and no others. */
@@ -64,6 +81,11 @@ async function* readBackup({ DB: db, PHOTOS: photos }: { DB: D1Database; PHOTOS:
   // One transaction, so that the records fit together while people use the app.
   const contents = await db.batch<Record<string, unknown>>(tables.map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`)));
   const records: Records = { migrations: schema.migrations, tables: Object.fromEntries(tables.map((table, index) => [table, contents[index].results])) };
+  if (!fits(records, tablesOfEmptyCopy(records.migrations))) {
+    throw new Refusal(
+      "Nothing was saved, because this database does not have exactly the tables and columns that Zaino restores. Undo what was changed in its tables by hand.",
+    );
+  }
   yield Buffer.from(JSON.stringify(records));
   for (const { id, photo_key } of photosOf(records)) {
     const photo = await photos.get(String(photo_key));
