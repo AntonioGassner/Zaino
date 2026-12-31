@@ -1010,20 +1010,21 @@ export function ImportPage(props: { person: Person; plan: OpenImport; choices?: 
                     <ItemSummary item={item} />
                   </a>
                 ))}
-                <label>
-                  What to do with row {listed.row}
-                  <select name="resolve[]">
-                    <option value="">Leave it out for now</option>
-                    {candidates.map((item) => (
-                      <option value={`${listed.row} ${item.id}`} selected={item.id === chosen}>
-                        {itemChoice(item)}
-                      </option>
-                    ))}
-                    <option value={`${listed.row} new`} selected={chosen === null}>
-                      Add it as a new item
-                    </option>
-                  </select>
-                </label>
+                {/* A list to choose from would cut off long choices on a phone, where the end can be what tells them apart. */}
+                <fieldset>
+                  <legend>What to do with row {listed.row}</legend>
+                  <ResolveChoice row={listed.row} value="" isChosen={chosen === undefined}>
+                    Leave it out for now
+                  </ResolveChoice>
+                  {candidates.map((item) => (
+                    <ResolveChoice row={listed.row} value={item.id} isChosen={item.id === chosen}>
+                      {itemChoice(item)}
+                    </ResolveChoice>
+                  ))}
+                  <ResolveChoice row={listed.row} value="new" isChosen={chosen === null}>
+                    Add it as a new item
+                  </ResolveChoice>
+                </fieldset>
               </>
             );
           }}
@@ -1034,6 +1035,16 @@ export function ImportPage(props: { person: Person; plan: OpenImport; choices?: 
         <button class="quiet">Cancel</button>
       </form>
     </Page>
+  );
+}
+
+/** One answer to what an uncertain row is, as `readChoices` reads it. */
+function ResolveChoice({ row, value, isChosen, children }: { row: number; value: string; isChosen: boolean; children: Child }) {
+  return (
+    <label class="check">
+      <input type="radio" name={`resolve-${row}`} value={value} checked={isChosen} />
+      <span>{children}</span>
+    </label>
   );
 }
 
@@ -1124,7 +1135,7 @@ export function ItemPage(props: {
     distinction: item.distinction,
     condition: item.condition,
     ...typedSupply(item),
-    holder: item.holder && "owner",
+    holder: isPartlyHeld(item) ? "kept" : item.holder && "owner",
     location: item.location,
     seen: item.lastChange,
   };
@@ -1273,11 +1284,15 @@ export function ItemPage(props: {
   );
 }
 
+/** Whether the owner has some of the pieces on hand and the holder of the others is unknown. */
+const isPartlyHeld = (item: Item) => item.heldCount > 0 && item.heldCount < onHand(item);
+
 /** How many of the item's pieces are on hand, lent and in a stash. Undefined when all are on hand. */
 function partsOf(item: Item) {
   const [lent, stored] = [lentCount(item), storedCount(item)];
   if (lent + stored === 0) return undefined;
-  const parts = [`${onHand(item)} on hand`, lent > 0 && `${lent} lent`, stored > 0 && `${stored} stored`];
+  const kept = isPartlyHeld(item) && ` (${item.heldCount} with ${item.holder}, ${onHand(item) - item.heldCount} unknown)`;
+  const parts = [`${onHand(item)} on hand${kept || ""}`, lent > 0 && `${lent} lent`, stored > 0 && `${stored} stored`];
   return `, ${new Intl.ListFormat("en-GB").format(parts.filter((part) => part !== false))}`;
 }
 
@@ -1593,9 +1608,14 @@ function ItemForm(props: {
         <label>
           {isAway ? "Who has the pieces that are neither lent nor stored" : "Who has it"}
           <select name="holder">
+            {item && isPartlyHeld(item) && (
+              <option value="kept" selected={typed?.holder === "kept"}>
+                I have {item.heldCount}, the others are unknown
+              </option>
+            )}
             <option value="">Unknown</option>
             <option value="owner" selected={typed?.holder === "owner"}>
-              I have it
+              {item && isPartlyHeld(item) ? "I have all of them" : "I have it"}
             </option>
           </select>
         </label>

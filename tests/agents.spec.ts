@@ -56,6 +56,8 @@ test("Ada connects an agent, which reads her phone edit and changes only the con
         condition: "good",
         holder: "Ada",
         onHand: 1,
+        heldCount: 1,
+        usable: 1,
         loans: [],
         stored: [],
         withdrawals: [],
@@ -96,7 +98,7 @@ test("Ada's agent maintains her photos, kits and private notes, and her phone sh
   const withPhoto = await use(agent, "set_photo", { item: slings, version, jpeg: bluePhoto.buffer.toString("base64") });
   expect(withPhoto).toMatchObject({ name: "Example sling", count: 3, weightGrams: 50, holder: "Ada", hasPhoto: true });
   const updated = await use(agent, "update_item", { item: slings, version: withPhoto.version, location: "Example shelf", condition: "good" });
-  expect(updated).toEqual({ ...withPhoto, location: "Example shelf", condition: "good", availability: "Available", version: updated.version });
+  expect(updated).toEqual({ ...withPhoto, location: "Example shelf", condition: "good", availability: "Available", usable: 3, version: updated.version });
   const seen = await use(agent, "confirm_sighting", { item: slings, version: updated.version });
   expect(seen.lastChecked).not.toBeNull();
   const lamp = await use(agent, "add_item", { space, name: "Example lamp", weightGrams: 100, heldByOwner: true });

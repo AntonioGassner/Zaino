@@ -213,7 +213,7 @@ test("Cy's agent checks club gear and reads its notes, but manages nothing until
   const seen = await use(agent, "confirm_sighting", { item: ids.item, version: "" });
   expect(seen).toMatchObject({ owner: "Example Club", holder: null, lastChecked: expect.any(String) });
   const worn = await use(agent, "change_condition", { item: ids.item, version: "", condition: "worn" });
-  expect(worn).toEqual({ ...seen, condition: "worn", version: worn.version });
+  expect(worn).toEqual({ ...seen, condition: "worn", availability: "Available", usable: 2, version: worn.version });
   expect(await use(agent, "list_notes", { space: ids.space })).toMatchObject([{ lender: "Example lender", gear: "Example drill" }]);
   expect((await use(agent, "read_kit", { kit: ids.kit })).items).toEqual([worn]);
   await signIn(page, "Dia");

@@ -1,4 +1,4 @@
-import { countProblem, endPermissions, listItems, plain, readItemDetails, type Item, type ItemDetails } from "./inventory";
+import { countProblem, endPermissions, keptPieces, listItems, plain, readItemDetails, type Item, type ItemDetails } from "./inventory";
 import { hash, type Person } from "./sessions";
 import { canManage, findSpace, type Space } from "./spaces";
 
@@ -312,7 +312,10 @@ export function readChoices(form: Record<string, unknown>): Choices {
     });
   return {
     version: String(form.version),
-    resolve: read("resolve[]").map(({ row, chosen }) => ({ row, item: chosen === "new" ? null : chosen })),
+    resolve: Object.entries(form).flatMap(([field, chosen]) => {
+      const [, row] = field.match(/^resolve-(\d+)$/) ?? [];
+      return row && chosen ? { row: Number(row), item: chosen === "new" ? null : String(chosen) } : [];
+    }),
     replace: read("replace[]").map(({ row, chosen }) => ({ row, detail: chosen as Detail /* decide() checks it */ })),
   };
 }
@@ -383,7 +386,8 @@ export async function applyImport(db: D1Database, { id, space, state }: OpenImpo
       .prepare(
         `UPDATE items SET name = coalesce(value ->> 'name', name), count = coalesce(value ->> 'count', count),
            weight_grams = coalesce(value ->> 'weightGrams', weight_grams), distinction = coalesce(value ->> 'distinction', distinction),
-           condition = coalesce(value ->> 'condition', condition), location = coalesce(value ->> 'location', location), last_change = ?2
+           condition = coalesce(value ->> 'condition', condition), location = coalesce(value ->> 'location', location),
+           held_count = ${keptPieces("coalesce(value ->> 'count', items.count)")}, last_change = ?2
          FROM json_each(?3) WHERE items.id = value ->> 'id' AND ${isApplied}`,
       )
       .bind(id, crypto.randomUUID(), JSON.stringify(changed)),

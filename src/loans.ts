@@ -138,7 +138,8 @@ export async function readNextHolder(db: D1Database, holder: Person, form: Recor
 
 /**
  * Lends some of the item's pieces under a new identifier. Returns false and changes nothing if fewer are on hand or the
- * item has changed since the form was opened. A form that is sent twice lends once.
+ * item has changed since the form was opened. A form that is sent twice lends once. Provisional: the pieces that the owner is
+ * known to have go first.
  */
 export async function lend(
   db: D1Database,
@@ -146,17 +147,22 @@ export async function lend(
   itemId: string,
   { newId, pieces, seen, recipient }: { newId: string; pieces: number; seen: string; recipient: Recipient },
 ) {
-  // changes() makes the insert depend on whether the update found the pieces.
+  // changes() makes the update depend on whether the insert found the pieces.
   const [, , lent] = await db.batch([
     db
       .prepare(
-        `UPDATE items SET last_change = ?1 WHERE id = ?2 AND owner_id = ?3 AND last_change = ?4 AND count - ${awayPieces} >= ?5
-           AND NOT EXISTS (SELECT 1 FROM loans WHERE id = ?1)`,
+        `INSERT INTO loans (id, item_id, count, held_count, holder_id, holder_name)
+         SELECT ?1, id, ?5, min(held_count, ?5), ?6, ?7 FROM items
+         WHERE id = ?2 AND owner_id = ?3 AND last_change = ?4 AND count - ${awayPieces} >= ?5
+         ON CONFLICT (id) DO NOTHING`,
       )
-      .bind(newId, itemId, owner.id, seen, pieces),
+      .bind(newId, itemId, owner.id, seen, pieces, recipient.id, recipient.name),
     db
-      .prepare("INSERT INTO loans (id, item_id, count, holder_id, holder_name) SELECT ?, ?, ?, ?, ? WHERE changes() = 1")
-      .bind(newId, itemId, pieces, recipient.id, recipient.name),
+      .prepare(
+        `UPDATE items SET last_change = ?1, held_count = held_count - (SELECT loans.held_count FROM loans WHERE loans.id = ?1)
+         WHERE id = ?2 AND changes() = 1`,
+      )
+      .bind(newId, itemId),
     db.prepare("SELECT 1 FROM loans WHERE id = ? AND item_id = ?").bind(newId, itemId),
     endPermissions(db, itemId),
   ]);
@@ -202,13 +208,14 @@ export async function returnLoan(db: D1Database, party: Pick<Space, "id">, id: s
            AND ?4 IN (holder_id, (SELECT owner_id FROM items WHERE items.id = item_id))`,
       )
       .bind(change, id, seen, party.id),
-    // Once no other piece can be elsewhere, a personal item is all with its owner.
+    // A person who had all the other pieces on hand, or had none there, now has all. Otherwise the return only gives back what
+    // they were known to have before the loan.
     db
       .prepare(
-        `UPDATE items SET last_change = ?1, holder_id = CASE
-           WHEN count = ${awayPieces} + (SELECT loans.count FROM loans WHERE loans.id = ?2)
-           THEN (SELECT people.id FROM people WHERE people.id = owner_id) ELSE holder_id END
-         WHERE changes() = 1 AND id = (SELECT item_id FROM loans WHERE loans.id = ?2)`,
+        `UPDATE items SET last_change = ?1, held_count = items.held_count + CASE
+           WHEN items.held_count = items.count - ${awayPieces} - returned.count AND EXISTS (SELECT 1 FROM people WHERE id = owner_id)
+           THEN returned.count ELSE returned.held_count END
+         FROM loans AS returned WHERE changes() = 1 AND returned.id = ?2 AND items.id = returned.item_id`,
       )
       .bind(change, id),
     wasSaved(db, id, change),

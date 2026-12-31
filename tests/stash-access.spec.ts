@@ -1,3 +1,4 @@
+import { clientOf, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addNoteDirectly,
@@ -56,15 +57,30 @@ test("Ada, without a role in the stash, finds and takes back her canister there 
   expect([await recordsOf(bo, Object.keys(before[0])), await recordsOf(dia, [bos])]).toEqual(before);
 });
 
-test("taking one sling back does not make Ada the holder of the slings whose holder is unknown", async ({ app, ada, dia }) => {
+test("taking one sling back makes Ada the holder of that one, on the phone and for the agent, and of no other", async ({ page, app, ada, dia }) => {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
-  const slings = await addItemDirectly(ada, { name: "Example sling", count: "5", condition: "good", location: "Example shed" });
+  const entry = { name: "Example sling", count: "5", weight: "60", condition: "good", location: "Example shed" };
+  const slings = await addItemDirectly(ada, entry);
   await permitDirectly(ada, slings, dia);
   const deposit = await depositDirectly(dia, stash, "Example sling", "2");
-  const facts = async () => (await (await ada.get(slings)).text()).match(/<dl>.*<\/dl>/s)![0];
-  expect(await facts()).toMatch(/holder<\/dt><dd>Unknown<.*Availability<\/dt><dd>Available, 2 of 5</s);
-  await withdrawDirectly(ada, deposit);
-  expect(await facts()).toMatch(/holder<\/dt><dd>Unknown<.*Availability<\/dt><dd>Available, 1 of 5<.*5, 4 on hand and 1 stored</s);
+  await signIn(page, "Ada");
+  await page.goto(slings);
+  await expect(fact(page, "Last recorded holder")).toHaveText("Unknown");
+  await expect(fact(page, "Availability")).toHaveText("Available, 2 of 5");
+
+  await page.goto(deposit);
+  await page.getByRole("button", { name: "I have taken it" }).click();
+
+  await expect(fact(page, "Last recorded holder")).toHaveText("Ada: 1, Unknown: 4");
+  await expect(fact(page, "Count")).toHaveText("5, 4 on hand (1 with Ada, 3 unknown) and 1 stored");
+  await expect(fact(page, "Availability")).toHaveText("Available, 2 of 5");
+  await expect(fact(page, "Weight")).toHaveText("60 g each, 300 g together");
+  await page.goto("/lent");
+  await expect(page.getByText("Nothing is lent")).toBeVisible();
+  const agent = await clientOf(app, ada);
+  const inventory = await use(agent, "list_items", { space: await personalCode(ada) });
+  expect(inventory).toMatchObject({ knownGrams: 300, items: [{ holder: "Ada: 1, Unknown: 4", count: 5, onHand: 4, heldCount: 1, usable: 2, stored: [{ count: 1 }], loans: [] }] });
+  expect(inventory.items).toHaveLength(1);
 });
 
 test("after losing access to the stash, Cy can still see and return what they took there, and nothing else", async ({ page, app, ada, bo, cy, dia }) => {

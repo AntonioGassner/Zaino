@@ -195,7 +195,8 @@ export const noDay = "Give the day on which it was left there. It cannot be in t
 /**
  * Records under a new identifier that the gear's depositor left it in the stash, which ends their loan of it. It makes
  * nobody a holder. Changes nothing if fewer pieces are there or permitted, only a part of a loan would be left or the gear has changed
- * since the form was opened, so a form that is sent twice records one deposit.
+ * since the form was opened, so a form that is sent twice records one deposit. Provisional: of the pieces on hand, those that
+ * the owner is known to have go first. They are the last recorded holder only if they had all that were left.
  */
 export async function deposit(
   db: D1Database,
@@ -228,7 +229,7 @@ export async function deposit(
       .prepare(
         `INSERT INTO deposits (id, item_id, stash_id, count, depositor_id, depositor_name, recorder_id, deposited_on,
            last_holder_id, last_holder_name, last_checked_at)
-         SELECT ?1, items.id, ?3, ?4, ?5, ?6, ?7, ?8, CASE WHEN ?9 THEN ?5 ELSE items.holder_id END, ?6, items.last_checked_at
+         SELECT ?1, items.id, ?3, ?4, ?5, ?6, ?7, ?8, CASE WHEN ?9 THEN ?5 WHEN held_count >= ?4 THEN owner_id END, ?6, items.last_checked_at
          FROM items WHERE items.id = ?2 AND changes() = 1`,
       )
       .bind(
@@ -242,6 +243,9 @@ export async function deposit(
         day,
         gear.loanId ? 1 : 0,
       ),
+    db
+      .prepare("UPDATE items SET held_count = max(held_count - ?, 0) WHERE id = ? AND changes() = 1")
+      .bind(gear.loanId ? 0 : pieces, gear.itemId),
     db.prepare("DELETE FROM deposit_permissions WHERE id = ? AND changes() = 1").bind(gear.id),
     endPermissions(db, gear.itemId),
   ]);
@@ -259,10 +263,10 @@ export async function withdraw(
   { newId, pieces, seen }: { newId: string; pieces: number; seen: string },
 ) {
   const [, , , , taken] = await db.batch<{ ownItem: string | null }>([
-    // What their owner takes back is on hand again. If other pieces are, their holder stays as recorded.
+    // What their owner takes back is on hand again and with them, which says nothing about the other pieces.
     db
       .prepare(
-        `UPDATE items SET last_change = ?2, holder_id = CASE WHEN owner_id = ?1 AND count = ${awayPieces} THEN ?1 ELSE holder_id END
+        `UPDATE items SET last_change = ?2, held_count = held_count + CASE owner_id WHEN ?1 THEN ?5 ELSE 0 END
          WHERE last_change = ?3 AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE id = ?2)
            AND id = (SELECT item_id FROM deposits WHERE deposits.id = ?4 AND deposits.count >= ?5 AND ${canTake})`,
       )

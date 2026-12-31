@@ -204,7 +204,7 @@ test("Dia can import an agent's list from its preview, which shows what the agen
   await page.getByRole("link", { name: "See the whole list" }).click();
   await expect(page.getByRole("checkbox", { name: "Replace the weight 2900 g with 3000 g" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Replace the condition Worn with Good" })).not.toBeChecked();
-  await expect(page.getByLabel("What to do with row 4").locator("option:checked")).toContainText("It is Example rope, 60 m");
+  await expect(page.getByRole("radio", { name: "It is Example rope, 60 m" })).toBeChecked();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Example Club" })).toBeVisible();
 

@@ -63,7 +63,7 @@ async function openPreview(page: Page, inventory: string, file: string) {
 /** Sends the form of the preview with these choices. */
 async function applyDirectly(person: APIRequestContext, preview: APIResponse, choices: { resolve?: string[]; replace?: string[] }) {
   const form = new URLSearchParams(hiddenFields(await preview.text()));
-  for (const choice of choices.resolve ?? []) form.append("resolve[]", choice);
+  for (const [row, item] of (choices.resolve ?? []).map((choice) => choice.split(" "))) form.append(`resolve-${row}`, item);
   for (const choice of choices.replace ?? []) form.append("replace[]", choice);
   const headers = { "content-type": "application/x-www-form-urlencoded" };
   return person.post(new URL(preview.url()).pathname, { data: form.toString(), headers });
@@ -92,7 +92,7 @@ test("Dia sees which rows are new, matching or uncertain before anything is save
   await expect(matching.getByRole("checkbox", { name: "Replace the condition Worn with Good" })).not.toBeChecked();
   const uncertain = group(page, "Uncertain (1)");
   await expect(uncertain).toContainText("Row 4");
-  const choices = await uncertain.getByRole("combobox").locator("option").allTextContents();
+  const choices = await uncertain.getByRole("group", { name: "What to do with row 4" }).locator("label").allTextContents();
   expect(choices.sort()).toEqual(["Add it as a new item", "It is Example rope, 40 m · Unknown weight", "It is Example rope, 60 m · Unknown weight", "Leave it out for now"]);
   expect(await recordsOf(dia, Object.keys(before))).toEqual(before);
 
@@ -101,6 +101,42 @@ test("Dia sees which rows are new, matching or uncertain before anything is save
   await expect(page.getByRole("heading", { name: "Example Club" })).toBeVisible();
   expect(await recordsOf(dia, Object.keys(before))).toEqual(before);
   expect((await dia.get(preview)).status()).toBe(404);
+});
+
+test("on a phone, Ada can tell two similar ropes apart in the preview, choose either and lose nothing", async ({ page, ada }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const known = { name: "Example rope", condition: "good", location: "Example Shed" };
+  const ropes = [
+    await addItemDirectly(ada, { ...known, distinction: "40 m static" }),
+    await addItemDirectly(ada, { ...known, distinction: "60 m dynamic", weight: "3900" }, redPhoto),
+  ];
+  const before = await recordsOf(ada, ["/", ...ropes]);
+  await signIn(page, "Ada");
+  const file = listFile(info, "name,weight_grams,condition,location\nExample rope,3600,good,Example Van\n");
+  await openPreview(page, "/", file);
+
+  await expect(group(page, "Uncertain (1)")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const choices = group(page, "Uncertain (1)").getByRole("radio");
+  await expect(choices).toHaveCount(4);
+  for (const name of ["Leave it out for now", /40 m static/, /60 m dynamic/, "Add it as a new item"]) {
+    const choice = page.locator("label", { has: page.getByRole("radio", { name }) });
+    const { x, width } = (await choice.boundingBox())!;
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x + width).toBeLessThanOrEqual(390);
+    expect(await choice.evaluate((label) => label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight)).toBe(true);
+    await choice.tap();
+    await expect(choices.and(page.locator(":checked"))).toHaveAccessibleName(name);
+  }
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("heading", { name: "Ada's inventory" })).toBeVisible();
+  expect(await recordsOf(ada, Object.keys(before))).toEqual(before);
+
+  await openPreview(page, "/", file);
+  await page.getByRole("radio", { name: /60 m dynamic/ }).check();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  expect(await recordsOf(ada, Object.keys(before))).toEqual(before);
 });
 
 for (const [person, isClub] of [["Dia", true], ["Ada", false]] as const) {
@@ -177,7 +213,7 @@ test("a mixed import saves the new item and keeps a live value, which only a sep
   await openPreview(page, club, file);
   await expect(group(page, "Matching (2)").getByRole("listitem")).toHaveText([/Row 2/, /Row 3/]);
   await page.getByRole("checkbox", { name: "Replace the weight 2900 g with 3000 g" }).check();
-  await page.getByLabel("What to do with row 4").selectOption("It is Example rope, 60 m · Unknown weight");
+  await page.getByRole("radio", { name: "It is Example rope, 60 m · Unknown weight" }).check();
   await apply();
   await expect(page.getByRole("listitem")).toHaveCount(3);
   await page.goto(drill);
@@ -236,11 +272,11 @@ test("what cannot be told apart stays uncertain and choices that the preview doe
 
   const { version } = hiddenFields(shown);
   const choicesNotOffered: Record<string, string>[] = [
-    { "resolve[]": `2 ${idOf(ski)}` },
-    { "resolve[]": `5 ${idOf(sling)}` },
-    { "resolve[]": `5 ${idOf(lamp)}` },
-    { "resolve[]": "3 new" },
-    { "resolve[]": "99 new" },
+    { "resolve-2": idOf(ski) },
+    { "resolve-5": idOf(sling) },
+    { "resolve-5": idOf(lamp) },
+    { "resolve-3": "new" },
+    { "resolve-99": "new" },
     { "replace[]": "3 weightGrams" },
     { "replace[]": "3 owner_id" },
     { version: "" },
@@ -416,8 +452,8 @@ test("rows that differ only in details match the items that they became, however
 
   // Either mat may be the one that is gone from the list, until someone says which.
   const cut = await preview(mat);
-  const [, first] = (await cut.text()).match(/Uncertain \(1\).*?<option value="(2 [\da-f-]{36})"/s)!;
-  expect((await applyDirectly(ada, cut, { resolve: [first] })).status()).toBe(200);
+  const [, first] = (await cut.text()).match(/Uncertain \(1\).*?name="resolve-2" value="([\da-f-]{36})"/s)!;
+  expect((await applyDirectly(ada, cut, { resolve: [`2 ${first}`] })).status()).toBe(200);
   expect(await (await preview(mat)).text()).toMatch(/Matching \(1\).*Uncertain \(0\)/s);
   expect(await (await preview(mat + mat)).text()).toMatch(/Matching \(2\).*Uncertain \(0\)/s);
   expect((await (await ada.get("/")).text()).match(/<li>/g)).toHaveLength(4);
@@ -432,7 +468,7 @@ test("an item that two rows of the list have stood for is matched to neither unt
   await ada.post(path, { form: { ...(await openForm(ada, path)), ...itemEntry({ name: "Example long line" }) } });
 
   const both = await preview("Example rope,\nExample rope,60 m\n");
-  const offers = new RegExp(`Matching \\(0\\).*Uncertain \\(2\\).*value="2 ${rope}".*value="3 ${rope}"`, "s");
+  const offers = new RegExp(`Matching \\(0\\).*Uncertain \\(2\\).*name="resolve-2" value="${rope}".*name="resolve-3" value="${rope}"`, "s");
   expect(await both.text()).toMatch(offers);
   expect((await applyDirectly(ada, both, { resolve: ["2 new", `3 ${rope}`] })).status()).toBe(200);
 
@@ -449,17 +485,17 @@ test("a refused import keeps what was chosen, unless the preview has changed", a
   const preview = await upload(ada, "", "name,count,weight_grams\nExample sling,2,100\nExample rope,,\n");
   await page.goto(new URL(preview.url()).pathname);
   const [count, weight] = [page.getByRole("checkbox", { name: "Replace the count" }), page.getByRole("checkbox", { name: "Replace the weight" })];
-  const rope = page.getByLabel("What to do with row 3").locator("option:checked");
+  const chosen = page.getByRole("group", { name: "What to do with row 3" }).locator("label:has(:checked)");
   const apply = () => page.getByRole("button", { name: "Import", exact: true }).click();
   await count.check();
   await weight.check();
-  await page.getByLabel("What to do with row 3").selectOption({ index: 1 });
+  await page.getByRole("radio", { name: "It is Example rope, 60 m" }).check();
 
   await apply();
   await expect(page.getByRole("alert")).toContainText("Row 2: 3 pieces are lent or in a stash");
   await expect(count).toBeChecked();
   await expect(weight).toBeChecked();
-  await expect(rope).toContainText("It is Example rope, 60 m");
+  await expect(chosen).toContainText("It is Example rope, 60 m");
 
   // Nobody has seen yet that this weight would be replaced.
   await ada.post(slings, { form: { ...(await openForm(ada, slings)), ...itemEntry({ name: "Example sling", count: "6", weight: "95" }) } });
@@ -467,7 +503,7 @@ test("a refused import keeps what was chosen, unless the preview has changed", a
   await apply();
   await expect(page.getByRole("alert")).toContainText("the inventory changed after the preview");
   await expect(page.getByRole("checkbox", { name: "Replace the weight 95 g with 100 g" })).not.toBeChecked();
-  await expect(rope).toHaveText("Leave it out for now");
+  await expect(chosen).toHaveText("Leave it out for now");
 });
 
 test("the items that an uncertain row may be can be told apart by their facts", async ({ ada }) => {
@@ -476,8 +512,8 @@ test("the items that an uncertain row may be can be told apart by their facts", 
   await addItemDirectly(ada, { ...rope, condition: "worn", count: "2" });
 
   const shown = await (await upload(ada, "", "name,distinction\nExample rope,60 m\n")).text();
-  const options = [...shown.matchAll(/<option[^>]*>(It is [^<]*)</g)].map(([, text]) => text);
-  expect(options.sort()).toEqual([
+  const choices = [...shown.matchAll(/<span>(It is [^<]*)</g)].map(([, text]) => text);
+  expect(choices.sort()).toEqual([
     "It is Example rope, 2 pieces · 60 m · Worn · 7200 g",
     "It is Example rope, 60 m · Good · Example shed · 3600 g",
   ]);

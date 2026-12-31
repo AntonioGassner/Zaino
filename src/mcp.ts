@@ -43,6 +43,7 @@ import {
   splitItem,
   totalWeight,
   usability,
+  usableCount,
   type Item,
   type ItemEntry,
   type Loan,
@@ -109,7 +110,7 @@ const itemFields = {
   condition,
   heldByOwner: z
     .boolean()
-    .describe("Whether the owner has the pieces on hand, which are neither lent nor in a stash. Only for the person's own items. false when it is unknown."),
+    .describe("Whether the owner has all the pieces on hand, which are neither lent nor in a stash. Only for the person's own items. false when it is unknown. Leave it out of a change to keep what is recorded, which can be only some of them."),
   supply: suppliesLeft.nullable().describe("What is left of something that gets used up, such as gas or tea. null for other gear."),
   location: fact.describe("Where the pieces on hand are. null when it is unknown. Gear in a stash is at that stash, whatever this says."),
 };
@@ -170,7 +171,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     const owner = toManage(await ownerOf("items", id));
     const item = await findItem(db, owner, id);
     if (item?.lastChange !== version) refuse(changedSince("item"));
-    const entry = { ...item, heldByOwner: item.holder !== null, photo: null, ...changes };
+    const entry = { ...item, heldByOwner: null, photo: null, ...changes };
     refuseHolder(owner, entry);
     const problem = countProblem(item, entry.count);
     if (problem) refuse(problem);
@@ -649,6 +650,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
 const instructions = `Zaino records the gear of people and associations. You act for one person and can do what they can.
 Gear in a stash has an owner, a depositor and a recorder, but nobody who is responsible for it until someone withdraws it.
 The location and onHand of an item are about its pieces on hand, and stored lists its pieces in stashes.
+heldCount is how many of those on hand their owner is known to have, and usable is how many pieces can surely be used now.
 Every record has a version. Send the one you read last when you change the record.
 Only the person can confirm imports and changes of access and of an item's owner, in Zaino itself. Tell them where, and read the record again to see whether they did.`;
 
@@ -682,7 +684,7 @@ function describeItems(owner: Space, items: Item[]) {
 
 /** What an agent sees of an item. The key of its photo stays on the server. */
 function describeItem(owner: Space, item: Item) {
-  const { photoKey, lastCheckedAt, lastChange, loans, withdrawals, fill, amountGrams, amountBasis, ...facts } = item;
+  const { photoKey, ownerKind: _, lastCheckedAt, lastChange, loans, withdrawals, fill, amountGrams, amountBasis, ...facts } = item;
   return {
     ...facts,
     supply: describeSupply(item),
@@ -692,6 +694,7 @@ function describeItem(owner: Space, item: Item) {
     loans: loans.map(describeLoan),
     withdrawals: withdrawals.map(({ takenAt, ...withdrawal }) => ({ ...withdrawal, takenAt: moment(takenAt) })),
     availability: availability(item),
+    usable: usableCount(item),
     lastChecked: lastCheckedAt && moment(lastCheckedAt),
     hasPhoto: photoKey !== null,
     version: lastChange,

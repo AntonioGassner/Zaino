@@ -44,8 +44,11 @@ export interface ItemDetails extends Difference {
 
 /** What someone entered in the item form. */
 export interface ItemEntry extends ItemDetails {
-  /** Whether the owner has the pieces on hand. Otherwise their holder is unknown, as it always is for an association's. */
-  heldByOwner: boolean;
+  /**
+   * Whether the owner has all the pieces on hand. Otherwise their holder is unknown, as it always is for an association's.
+   * null keeps what is recorded, which is unknown for a new item.
+   */
+  heldByOwner: boolean | null;
   /** A JPEG image, or null when nobody chose one. */
   photo: ArrayBuffer | null;
 }
@@ -91,7 +94,10 @@ export interface Item extends ItemDetails {
   id: string;
   /** null while the item has no photo. Keep it on the server, because it can open the photo without signing in. */
   photoKey: string | null;
-  /** The name of the last recorded holder of the pieces on hand. null when it is unknown. */
+  ownerKind: Exclude<Space["kind"], "stash">;
+  /** How many of the pieces on hand their owner has. The holder of the others is unknown. Always 0 for an association's. */
+  heldCount: number;
+  /** The name of whoever has these pieces. null when there are none. */
   holder: string | null;
   /** The outstanding loans, the oldest first. */
   loans: Loan[];
@@ -119,7 +125,8 @@ export const heaviestGrams = 9_999_999;
 const largestPhotoBytes = 10_000_000;
 
 const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, condition, location, ${supplyColumns},
-  (SELECT name FROM people WHERE id = holder_id) AS holder, last_checked_at AS lastCheckedAt, last_change AS lastChange,
+  held_count AS heldCount, (SELECT name FROM people WHERE id = owner_id AND held_count > 0) AS holder,
+  (SELECT kind FROM spaces WHERE id = owner_id) AS ownerKind, last_checked_at AS lastCheckedAt, last_change AS lastChange,
   photo_key AS photoKey,
   (SELECT json_group_array(json_object('id', loans.id, 'count', loans.count, 'holderId', holder_id,
       'holder', coalesce(holder_name, people.name), 'lentAt', lent_at, 'lastChange', loans.last_change) ORDER BY lent_at, loans.rowid)
@@ -147,6 +154,13 @@ function readRow<Row extends ItemRow>(row: Row) {
 /** How many pieces of a row of `items` are lent or in a stash. */
 export const awayPieces = `((SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)
   + (SELECT coalesce(sum(deposits.count), 0) FROM deposits WHERE item_id = items.id))`;
+
+/**
+ * The held_count of a row of `items` when its count becomes `newCount` and nobody says who has the pieces. An owner who has
+ * all of those on hand still has all, and otherwise the pieces whose holder is unknown go first.
+ */
+export const keptPieces = (newCount: string) => `CASE WHEN held_count > 0 AND held_count = items.count - ${awayPieces}
+  THEN ${newCount} - ${awayPieces} ELSE min(held_count, ${newCount} - ${awayPieces}) END`;
 
 /** Ends the permissions to deposit more of an item's pieces than are on hand now, so that they do not come back with the pieces. */
 export function endPermissions(db: D1Database, ...itemIds: string[]) {
@@ -187,10 +201,13 @@ export function readItemDetails(owner: Space, form: Record<string, unknown>): Om
   const difference = readDifference(form);
   if ("problem" in difference) return difference;
   const holder = owner.kind === "personal" ? form.holder : ""; // Only a person can have an item.
-  if (holder !== "owner" && holder !== "") return { problem: "Say that you have the item, or that its holder is unknown." };
+  if (holder !== "owner" && holder !== "" && holder !== "kept") {
+    return { problem: "Say that you have the item, or that its holder is unknown." };
+  }
   const location = readText(form.location);
   if (location === undefined) return { problem: `Describe where the item is in up to ${longestText} characters.` };
-  return { name, count, weightGrams, ...difference, heldByOwner: holder === "owner", location: location || null };
+  const heldByOwner = holder === "kept" ? null : holder === "owner";
+  return { name, count, weightGrams, ...difference, heldByOwner, location: location || null };
 }
 
 /** What someone entered to split pieces off an item. */
@@ -298,13 +315,16 @@ export const holderKey = ({ holderId, holder }: Loan) => holderId ?? `without an
 
 /** The name of the last recorded holder, or how many pieces each one has. null when it is unknown. */
 export function holderOf(item: Item) {
-  const kept = { key: item.holder && "on hand", name: item.holder, count: onHand(item) };
+  const kept = [
+    { key: "on hand", name: item.holder, count: item.heldCount },
+    { key: null, name: null, count: onHand(item) - item.heldCount },
+  ];
   const lent = item.loans.map((loan) => ({ key: holderKey(loan), name: loan.holder, count: loan.count }));
   const stored = item.stored.map(({ lastHolder, count }) => {
     const name = lastHolder && `${lastHolder} until stored`;
     return { key: name, name, count };
   });
-  return describeShares([kept, ...lent, ...stored]);
+  return describeShares([...kept, ...lent, ...stored]);
 }
 
 /** Where the item is, or how many pieces are where. null when it is unknown. */
@@ -328,10 +348,11 @@ export function usability(condition: Condition | null) {
   return condition ? "Available" : "Unknown";
 }
 
-/** How many pieces can surely be used now, on hand or in a stash. */
+/** How many pieces can surely be used now, on hand or in a stash. An association's need nobody who has them. */
 export function usableCount(item: Item) {
   if (usability(item.condition) !== "Available") return 0;
-  return storedCount(item) + (item.holder && item.location ? onHand(item) : 0);
+  const known = item.ownerKind === "association" ? onHand(item) : item.heldCount;
+  return storedCount(item) + (item.location ? known : 0);
 }
 
 /**
@@ -361,20 +382,19 @@ export async function addItem(env: Env, owner: Space, id: string, entry: ItemEnt
   await savePhoto(env, entry.photo, async (photoKey) => {
     const { meta } = await env.DB.prepare(
       `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, fill, amount_grams, amount_basis,
-         holder_id, location, photo_key)
+         location, held_count, photo_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     )
-      .bind(id, owner.id, ...editableColumns(owner, entry), photoKey)
+      .bind(id, owner.id, ...editableColumns(entry), entry.heldByOwner ? entry.count : 0, photoKey)
       .run();
     return meta.changes === 0 ? photoKey : null;
   });
 }
 
-/** The values of name, count, weight_grams, distinction, condition, fill, amount_grams, amount_basis, holder_id and location. */
-function editableColumns(owner: Space, entry: ItemEntry) {
-  const { name, count, weightGrams, distinction, condition, fill, amountGrams, amountBasis, heldByOwner, location } = entry;
-  return [name, count, weightGrams, distinction, condition, fill, amountGrams, amountBasis, heldByOwner ? owner.id : null, location];
+/** The values of name, count, weight_grams, distinction, condition, fill, amount_grams, amount_basis and location. */
+function editableColumns({ name, count, weightGrams, distinction, condition, fill, amountGrams, amountBasis, location }: ItemEntry) {
+  return [name, count, weightGrams, distinction, condition, fill, amountGrams, amountBasis, location];
 }
 
 /** null when the item does not exist or belongs to someone else. */
@@ -414,17 +434,19 @@ export async function openPhoto(env: Env, find: () => Promise<Pick<Item, "photoK
  * if the item has changed since the form was opened, because the form would undo that change.
  */
 export async function editItem(env: Env, owner: Space, id: string, entry: ItemEntry, { seen, change }: Change) {
+  const { heldByOwner } = entry;
+  const heldCount = heldByOwner === null ? keptPieces("?2") : heldByOwner ? `?2 - ${awayPieces}` : "0";
   let isSaved = false;
   await savePhoto(env, entry.photo, async (photoKey) => {
     // One transaction, so that saving twice at once leaves no replaced photo behind.
     const [before, update] = await env.DB.batch<{ photoKey: string | null }>([
       env.DB.prepare("SELECT photo_key AS photoKey FROM items WHERE id = ? AND owner_id = ?").bind(id, owner.id),
       env.DB.prepare(
-        `UPDATE items SET name = ?, count = ?, weight_grams = ?, distinction = ?, condition = ?, fill = ?, amount_grams = ?,
-           amount_basis = ?, holder_id = ?, location = ?, photo_key = coalesce(?, photo_key), last_change = ?
-         WHERE id = ? AND owner_id = ? AND last_change IN (?, ?)`,
+        `UPDATE items SET name = ?1, count = ?2, weight_grams = ?3, distinction = ?4, condition = ?5, fill = ?6, amount_grams = ?7,
+           amount_basis = ?8, location = ?9, held_count = ${heldCount}, photo_key = coalesce(?10, photo_key), last_change = ?11
+         WHERE id = ?12 AND owner_id = ?13 AND last_change IN (?14, ?11)`,
         // Sending the form twice finds its own change the second time.
-      ).bind(...editableColumns(owner, entry), photoKey, change, id, owner.id, seen, change),
+      ).bind(...editableColumns(entry), photoKey, change, id, owner.id, seen),
       endPermissions(env.DB, id),
     ]);
     isSaved = update.meta.changes > 0;
@@ -491,7 +513,8 @@ export async function correctOwner(db: D1Database, owner: Space, id: string, rig
 /**
  * Makes some of the item's pieces an item of their own, in the same kits and with a copy of the photo. It keeps the last
  * checked date, because splitting is not a sighting. Changes nothing if no piece would be left, too few are on hand, the
- * new identifier is taken or the item has changed since the form was opened, so a form that is sent twice splits once.
+ * new identifier is taken or the item has changed since the form was opened, so a form that is sent twice splits once. The
+ * pieces that the owner is known to have go first, as when they are lent.
  *
  * With `depositId` the pieces are some or all of that deposit instead of some on hand. They stay in the stash, as a deposit
  * with the new identifier and the same facts. The new item then has the last checked date of the deposit.
@@ -502,21 +525,22 @@ export async function splitItem(env: Env, owner: Pick<Space, "id">, id: string, 
     const { newId, pieces, distinction, condition, fill, amountGrams, amountBasis } = entry;
     const lastChecked = depositId ? "(SELECT deposits.last_checked_at FROM deposits WHERE deposits.id = ?10)" : "last_checked_at";
     const isThere = depositId
-      ? "EXISTS (SELECT 1 FROM deposits WHERE id = ?6 AND item_id = items.id AND deposits.count >= ?1)"
+      ? "EXISTS (SELECT 1 FROM deposits WHERE id = ?10 AND item_id = items.id AND deposits.count >= ?1)"
       : `count - ${awayPieces} >= ?1`;
     // changes() makes each statement depend on whether the one before it did something.
-    const [, split] = await env.DB.batch([
-      env.DB.prepare(
-        `UPDATE items SET count = count - ?1, last_change = ?4
-         WHERE id = ?2 AND owner_id = ?3 AND last_change = ?5 AND count > ?1 AND ${isThere}
-           AND NOT EXISTS (SELECT 1 FROM items WHERE id = ?4)`,
-      ).bind(pieces, id, owner.id, newId, entry.seen, ...(depositId ? [depositId] : [])),
+    const [split] = await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO items (id, owner_id, name, count, weight_grams, distinction, condition, fill, amount_grams, amount_basis,
-           holder_id, location, last_checked_at, photo_key)
-         SELECT ?1, owner_id, name, ?2, weight_grams, ?3, ?4, ?5, ?6, ?7, holder_id, location, ${lastChecked}, ?8
-         FROM items WHERE id = ?9 AND changes() = 1`,
-      ).bind(newId, pieces, distinction, condition, fill, amountGrams, amountBasis, photoKey, id, ...(depositId ? [depositId] : [])),
+           held_count, location, last_checked_at, photo_key)
+         SELECT ?2, owner_id, name, ?1, weight_grams, ?3, ?4, ?5, ?6, ?7, ${depositId ? "0" : "min(held_count, ?1)"}, location,
+           ${lastChecked}, ?8
+         FROM items WHERE id = ?9 AND owner_id = ?11 AND last_change = ?12 AND count > ?1 AND ${isThere}
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(pieces, newId, distinction, condition, fill, amountGrams, amountBasis, photoKey, id, depositId ?? null, owner.id, entry.seen),
+      env.DB.prepare(
+        `UPDATE items SET count = count - ?1, held_count = held_count - (SELECT held_count FROM items WHERE id = ?2), last_change = ?2
+         WHERE id = ?3 AND changes() = 1`,
+      ).bind(pieces, newId, id),
       ...(depositId ? moveDeposit(env.DB, depositId, newId, pieces) : []),
       env.DB.prepare(
         "INSERT INTO kit_items (kit_id, item_id) SELECT kit_id, ? FROM kit_items WHERE item_id = ? AND changes() = 1",

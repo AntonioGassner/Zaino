@@ -88,6 +88,9 @@ async function fillSource(app: App, everyone: People) {
   await permitDirectly(ada, await addItemDirectly(ada, { name: "Example tarp", condition: "good" }, redPhoto), dia);
   const tarp = await withdrawDirectly(bo, await depositDirectly(dia, stash, "Example tarp"));
   await permitDirectly(ada, stove, dia); // Dia has not used this one yet.
+  const chocks = await addItemDirectly(ada, { name: "Example chock", count: "5", weight: "30", condition: "good", location: "Example shelf" });
+  await permitDirectly(ada, chocks, dia);
+  await withdrawDirectly(ada, await depositDirectly(dia, stash, "Example chock", "2"));
 
   const club = await addSpace(app, "association", "Example Club", dia);
   await giveAccess(dia, club, bo);
@@ -114,7 +117,7 @@ async function fillSource(app: App, everyone: People) {
     const revoked = await dia.post(`${space}/access/revoke`, { form: { person: await personalCode(bo) } });
     expect(revoked.status()).toBe(200);
   }
-  return { ...stocked, lamp, stove, carabiners, kits, tarp, club, rope, sling, drill, sack, slings, ropeLoan, clubKit, clubNote };
+  return { ...stocked, lamp, stove, carabiners, chocks, kits, tarp, club, rope, sling, drill, sack, slings, ropeLoan, clubKit, clubNote };
 }
 
 /** Everything that the person can reach from their inventory, page by page, with the photos on it. */
@@ -250,10 +253,13 @@ test("everyone sees the same records, photos and access in the restored copy, on
 });
 
 test("Ada reopens her inventory on a phone and through an agent, and goes on using it", async ({ page, app, recovery, ada }) => {
-  const { lamp, stove, kits, carabiners } = recovery.example;
+  const { lamp, stove, kits, carabiners, chocks } = recovery.example;
   await signIn(page, "Ada");
-  await expect(page.getByText("850 g known, 4 weights missing")).toBeVisible();
-  await expect(page.getByRole("listitem")).toHaveCount(5);
+  await expect(page.getByText("1000 g known, 4 weights missing")).toBeVisible();
+  await expect(page.getByRole("listitem")).toHaveCount(6);
+  await page.goto(chocks);
+  await expect(fact(page, "Last recorded holder")).toHaveText("Ada: 1, Unknown: 4");
+  await expect(fact(page, "Count")).toHaveText("5, 4 on hand (1 with Ada, 3 unknown) and 1 stored");
   await page.goto(lamp);
   await expectColour(page.getByRole("img", { name: "Photo of Example lamp" }), "blue");
   await page.goto(carabiners);
@@ -270,6 +276,7 @@ test("Ada reopens her inventory on a phone and through an agent, and goes on usi
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(fact(page, "Weight")).toHaveText("500 g");
   const agent = await clientOf(app, ada);
+  expect(await use(agent, "read_item", { item: idOf(chocks) })).toMatchObject({ heldCount: 1, onHand: 4, stored: [{ count: 1 }], usable: 2 });
   const read = await use(agent, "read_item", { item: idOf(stove) });
   expect(read).toMatchObject({ owner: "Ada", weightGrams: 500 });
   await use(agent, "change_condition", { item: idOf(stove), version: read.version, condition: "worn" });
@@ -548,10 +555,10 @@ test("a backup is saved whole or not at all, and never over another file", async
   expect(existsSync(second)).toBe(false);
 
   using older = copyOf(empty);
-  alter({ state: older.path }, "d1/miniflare-D1DatabaseObject", "DELETE FROM d1_migrations WHERE name LIKE '0012%'");
+  alter({ state: older.path }, "d1/miniflare-D1DatabaseObject", "DELETE FROM d1_migrations WHERE name LIKE '0013%'");
   const misfit = runScript("backup:restore", older.path, files.unlockKey, files.backup);
   expect(misfit.status).toBe(1);
-  expect(misfit.output).toContain("up to 0012_imported_row_keys.sql");
+  expect(misfit.output).toContain("up to 0013_held_pieces.sql");
 });
 
 test("a backup has its name only once it is whole, even if the computer stops while it is saved", async () => {
