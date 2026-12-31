@@ -64,7 +64,7 @@ If the inventory changes before you press **Import**, so that the preview is no 
 
 Open an item and press **Lend** to record who takes how many of its pieces. Name someone by their personal code, which they find under **Associations and stashes**, or by name if they have no account. The item stays in your inventory, and **Lent gear** lists what is away by who has it. An association's administrators lend its gear in the same way.
 
-Zaino can know that you have some of the pieces on hand without knowing who has the others, for example after you took one back from a stash. Editing other details keeps that, and **I have all of them** claims the rest. Lending, storing or splitting takes the pieces that you are known to have first, and a returned loan gives them back. This order is provisional. A lower count drops the pieces with an unknown holder first.
+Zaino can know that you have some of the pieces on hand without knowing who has the others, for example after you took one back from a stash. Editing other details keeps that, and **I have all of them** claims the rest. Lending, storing or splitting takes the pieces that you are known to have first, and a returned loan gives them back. If you had all the other pieces on hand, or none were there, a return shows you with all of them. This order is provisional. A lower count drops the pieces with an unknown holder first.
 
 Your own gear on hand counts as available when its condition, holder and location are known. An association's gear needs no holder for that, only a condition and a location.
 
