@@ -305,18 +305,16 @@ export interface Choices {
 
 /** What a submitted preview form says. A choice that means nothing names no row that `decide` would accept. */
 export function readChoices(form: Record<string, unknown>): Choices {
-  const read = (field: string) =>
-    [form[field] ?? []].flat().flatMap((choice) => {
-      const [row, chosen] = String(choice).split(" ");
-      return choice === "" ? [] : { row: Number(row), chosen };
-    });
   return {
     version: String(form.version),
     resolve: Object.entries(form).flatMap(([field, chosen]) => {
       const [, row] = field.match(/^resolve-(\d+)$/) ?? [];
       return row && chosen ? { row: Number(row), item: chosen === "new" ? null : String(chosen) } : [];
     }),
-    replace: read("replace[]").map(({ row, chosen }) => ({ row, detail: chosen as Detail /* decide() checks it */ })),
+    replace: [form["replace[]"] ?? []].flat().map((choice) => {
+      const [row, detail] = String(choice).split(" ");
+      return { row: Number(row), detail: detail as Detail /* decide() checks it */ };
+    }),
   };
 }
 

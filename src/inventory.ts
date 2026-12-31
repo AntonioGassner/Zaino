@@ -94,7 +94,6 @@ export interface Item extends ItemDetails {
   id: string;
   /** null while the item has no photo. Keep it on the server, because it can open the photo without signing in. */
   photoKey: string | null;
-  ownerKind: Exclude<Space["kind"], "stash">;
   /** How many of the pieces on hand their owner has. The holder of the others is unknown. Always 0 for an association's. */
   heldCount: number;
   /** The name of whoever has these pieces, or would have the next one while none are on hand. null when that is unknown. */
@@ -138,8 +137,7 @@ const hasAllOnHand = `(held_count = items.count - ${awayPieces} AND (held_count 
 
 const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, condition, location, ${supplyColumns},
   held_count AS heldCount, (SELECT name FROM people WHERE id = owner_id AND (held_count > 0 OR ${hasAllOnHand})) AS holder,
-  (SELECT kind FROM spaces WHERE id = owner_id) AS ownerKind, last_checked_at AS lastCheckedAt, last_change AS lastChange,
-  photo_key AS photoKey,
+  last_checked_at AS lastCheckedAt, last_change AS lastChange, photo_key AS photoKey,
   (SELECT json_group_array(json_object('id', loans.id, 'count', loans.count, 'holderId', holder_id,
       'holder', coalesce(holder_name, people.name), 'lentAt', lent_at, 'lastChange', loans.last_change) ORDER BY lent_at, loans.rowid)
     FROM loans LEFT JOIN people ON people.id = loans.holder_id WHERE item_id = items.id AND returned_at IS NULL) AS loans,
@@ -357,9 +355,9 @@ export function usability(condition: Condition | null) {
 }
 
 /** How many pieces can surely be used now, on hand or in a stash. An association's need nobody who has them. */
-export function usableCount(item: Item) {
+export function usableCount(owner: Space, item: Item) {
   if (usability(item.condition) !== "Available") return 0;
-  const known = item.ownerKind === "association" ? onHand(item) : item.heldCount;
+  const known = owner.kind === "association" ? onHand(item) : item.heldCount;
   return storedCount(item) + (item.location ? known : 0);
 }
 
@@ -367,10 +365,10 @@ export function usableCount(item: Item) {
  * Whether the pieces that are not lent can be used now. An unknown fact leaves that open, unless the condition already
  * rules it out.
  */
-export function availability(item: Item) {
+export function availability(owner: Space, item: Item) {
   if (lentCount(item) === item.count) return "Unavailable";
   const usable = usability(item.condition);
-  return usable === "Available" && usableCount(item) === 0 ? "Unknown" : usable;
+  return usable === "Available" && usableCount(owner, item) === 0 ? "Unknown" : usable;
 }
 
 /** The known weight of all pieces, and how many pieces have none recorded. */

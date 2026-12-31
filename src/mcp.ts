@@ -684,7 +684,7 @@ function describeItems(owner: Space, items: Item[]) {
 
 /** What an agent sees of an item. The key of its photo stays on the server. */
 function describeItem(owner: Space, item: Item) {
-  const { photoKey, ownerKind: _, lastCheckedAt, lastChange, loans, withdrawals, fill, amountGrams, amountBasis, ...facts } = item;
+  const { photoKey, lastCheckedAt, lastChange, loans, withdrawals, fill, amountGrams, amountBasis, ...facts } = item;
   return {
     ...facts,
     supply: describeSupply(item),
@@ -693,8 +693,8 @@ function describeItem(owner: Space, item: Item) {
     onHand: onHand(item),
     loans: loans.map(describeLoan),
     withdrawals: withdrawals.map(({ takenAt, ...withdrawal }) => ({ ...withdrawal, takenAt: moment(takenAt) })),
-    availability: availability(item),
-    usable: usableCount(item),
+    availability: availability(owner, item),
+    usable: usableCount(owner, item),
     lastChecked: lastCheckedAt && moment(lastCheckedAt),
     hasPhoto: photoKey !== null,
     version: lastChange,

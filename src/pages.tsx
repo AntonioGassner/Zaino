@@ -1160,8 +1160,10 @@ export function ItemPage(props: {
         <dd>{item.condition ? conditionNames[item.condition] : "Unknown"}</dd>
         <dt>Availability</dt>
         <dd>
-          {availability(item)}
-          {availability(item) === "Available" && usableCount(item) < item.count && `, ${usableCount(item)} of ${item.count}`}
+          {availability(owner, item)}
+          {availability(owner, item) === "Available" &&
+            usableCount(owner, item) < item.count &&
+            `, ${usableCount(owner, item)} of ${item.count}`}
         </dd>
         <dt>Last checked</dt>
         <dd>
