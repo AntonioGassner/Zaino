@@ -190,6 +190,8 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     return describeNote((await findNote(db, owner, id))!); // Nothing removes notes.
   }
 
+  const readBorrowed = async (id: string) => (await findBorrowed(db, person, id)) ?? refuse(nothingToSee);
+
   const readStored = async (id: string) => (await findStored(db, person, id)) ?? refuse(nothingToSee);
 
   /** For what only someone with a role in the stash can do with the gear. */
@@ -356,8 +358,8 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
   );
 
   addTool("read_borrowed_photo", "Shows the photo of borrowed gear.", { loan: z.string() }, async ({ loan }) => {
-    const photo = await openPhoto(env, () => findBorrowed(db, person, loan));
-    return photo ? photo.arrayBuffer() : refuse(nothingToSee);
+    const photo = await openPhoto(env, () => readBorrowed(loan));
+    return photo ? photo.arrayBuffer() : refuse(noPhoto);
   });
 
   addTool(
@@ -376,7 +378,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     "Records that the person gave borrowed gear to someone else, who is then responsible for its care and return.",
     { loan: z.string(), version, ...recipient },
     async ({ loan, version, ...form }) => {
-      const borrowed = (await findBorrowed(db, person, loan)) ?? refuse(nothingToSee);
+      const borrowed = await readBorrowed(loan);
       if (borrowed.lostSpace) refuse(onlyReturn(borrowed.lostSpace));
       const nextHolder = usable(await readNextHolder(db, person, form, borrowed));
       if (!(await handOver(db, person, loan, nextHolder, changeOf(version)))) refuse(loanChanged);
@@ -410,9 +412,8 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
   );
 
   addTool("read_stored_photo", "Shows the photo of gear in a stash.", { deposit: z.string() }, async ({ deposit }) => {
-    await readStored(deposit);
-    const photo = await openPhoto(env, () => findStored(db, person, deposit));
-    return photo ? photo.arrayBuffer() : refuse("This gear has no photo.");
+    const photo = await openPhoto(env, () => readStored(deposit));
+    return photo ? photo.arrayBuffer() : refuse(noPhoto);
   });
 
   addTool(
@@ -676,6 +677,8 @@ const changeOf = (version: string) => ({ seen: version, change: crypto.randomUUI
 
 const changedSince = (record: "item" | "kit" | "note" | "loan" | "gear") =>
   `Nothing was saved, because the ${record} changed after you read it. Read it again.`;
+
+const noPhoto = "This gear has no photo.";
 
 const loanChanged = `${changedSince("loan")} ${unresolved}`;
 

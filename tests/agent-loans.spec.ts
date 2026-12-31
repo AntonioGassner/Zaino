@@ -4,6 +4,7 @@ import {
   addKitDirectly,
   addNoteDirectly,
   addSpace,
+  depositDirectly,
   expect,
   fact,
   giveAccess,
@@ -55,6 +56,18 @@ test("Ada's agent lends Bo two of six carabiners, and Bo's agent sees just those
   await signIn(page, "Ada");
   await page.goto(`/items/${item}`);
   await expect(fact(page, "Count")).toHaveText("6");
+});
+
+test("an agent is told when gear that its person can see has no photo, borrowed or in a stash", async ({ app, ada, bo, dia }) => {
+  const loan = await lendDirectly(ada, await addItemDirectly(ada, { name: "Example lamp" }), { person: await personalCode(bo) });
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  await addItemDirectly(dia, { name: "Example rope" });
+  const deposit = await depositDirectly(dia, stash, "Example rope");
+  const [bos, dias] = [await clientOf(app, bo), await clientOf(app, dia)];
+  expect(await refusal(bos, "read_borrowed_photo", { loan: idOf(loan) })).toBe("This gear has no photo.");
+  expect(await refusal(dias, "read_stored_photo", { deposit: idOf(deposit) })).toBe("This gear has no photo.");
+  expect(await refusal(dias, "read_borrowed_photo", { loan: idOf(loan) })).toBe("There is nothing here that you can see.");
+  expect(await refusal(bos, "read_stored_photo", { deposit: idOf(deposit) })).toBe("There is nothing here that you can see.");
 });
 
 test("Bo's agent hands Ada's lamp to Cy, and neither side can undo that with an older version", async ({ app, ada, bo, cy }) => {
