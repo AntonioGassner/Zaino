@@ -80,6 +80,11 @@ test("a refused edit keeps Unknown as the holder that Ada chose, and saving it t
   await grams.fill("100");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("alert")).toHaveText("Say whether the supply is full or partly used.");
+  // The page also has the form to split pieces off, which has a field of the same name.
+  await page.getByRole("link", { name: "Correct it under Edit item" }).click();
+  await expect(page.getByRole("heading", { name: "Edit item" })).toBeInViewport();
+  const edited = page.locator("form", { has: page.getByRole("button", { name: "Save changes" }) });
+  await expect(edited).toHaveAccessibleDescription("Say whether the supply is full or partly used.");
   await expect(who.getByRole("option", { selected: true })).toHaveText("Unknown");
   await expect(grams).toHaveValue("100");
   expect(await read()).toEqual(before);

@@ -168,7 +168,8 @@ dd {
   margin: 0;
 }
 
-[role="alert"] {
+[role="alert"],
+.problem {
   margin: 0;
   color: var(--problem);
 }

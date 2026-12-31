@@ -1145,6 +1145,7 @@ export function ItemPage(props: {
       <InventoryLink owner={owner} />
       <h1>{item.name}</h1>
       {problem && <p role="alert">{problem}</p>}
+      {problem && props.typed && <a href="#edit">Correct it under Edit item</a>}
       {item.photoKey && <img class="photo" src={`/items/${item.id}/photo`} alt={`Photo of ${item.name}`} />}
       <dl>
         <dt>Owner</dt>
@@ -1252,8 +1253,15 @@ export function ItemPage(props: {
       )}
       {canManage(owner) ? (
         <>
-          <h2>Edit item</h2>
-          <ItemForm action={`/items/${item.id}`} owner={owner} item={item} typed={typed} button="Save changes">
+          <h2 id="edit">Edit item</h2>
+          <ItemForm
+            action={`/items/${item.id}`}
+            owner={owner}
+            item={item}
+            typed={typed}
+            problem={props.typed && problem}
+            button="Save changes"
+          >
             <ChangeFields seen={typed.seen} />
           </ItemForm>
         </>
@@ -1587,9 +1595,20 @@ function ItemForm(props: {
   const isNoneOnHand = item !== undefined && onHand(item) === 0;
   return (
     // Browsers would otherwise suggest what one person typed to the next person on the same phone.
-    <form method="post" action={action} enctype="multipart/form-data" autocomplete="off">
+    <form
+      method="post"
+      action={action}
+      enctype="multipart/form-data"
+      autocomplete="off"
+      aria-describedby={problem && "item-problem"}
+    >
       {children}
-      {problem && <p role="alert">{problem}</p>}
+      {/* The page of an item announces the problem at its top already. */}
+      {problem && (
+        <p id="item-problem" class="problem" role={item ? undefined : "alert"}>
+          {problem}
+        </p>
+      )}
       <NameField value={typed?.name} />
       <label>
         How many identical pieces
