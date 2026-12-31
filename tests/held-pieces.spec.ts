@@ -10,6 +10,7 @@ import {
   fact,
   giveAccess,
   hiddenFields,
+  itemEntry,
   lendDirectly,
   openForm,
   openSplitForm,
@@ -273,6 +274,41 @@ test("a higher count while every stove is away keeps whether Ada had them, on th
     await raiseTo(known, 3);
     expect(await use(agent, "read_item", { item: idOf(known) }), way).toMatchObject({ holder: "Ada: 1, Bo until stored: 2", heldCount: 1 });
   }
+});
+
+test("who has the pieces on hand can be said only while there are some, on the phone and for the agent", async ({ page, app, ada }) => {
+  const agent = await clientOf(app, ada);
+  const entry = { name: "Example stove", condition: "good", location: "Example shed", holder: "owner" };
+  const stove = await addItemDirectly(ada, entry);
+  const item = idOf(stove);
+  const before = await openForm(ada, stove);
+  await lendDirectly(ada, stove, { name: "Fay" });
+  const lent = await use(agent, "read_item", { item });
+  // A form from before the loan is outdated, whatever it says about the holder.
+  const outdated = { ...before, ...itemEntry({ ...entry, holder: "" }) };
+  expect((await ada.post(stove, { form: outdated })).status()).toBe(409);
+
+  await signIn(page, "Ada");
+  await page.goto(stove);
+  await expect(page.getByLabel("Who has")).toHaveCount(0);
+  const refused = "None of the pieces is on hand, so nobody can be said to have them. Nothing was changed.";
+  for (const heldByOwner of [true, false]) {
+    expect(await refusal(agent, "update_item", { item, version: lent.version, heldByOwner })).toBe(refused);
+  }
+  for (const holder of ["owner", ""]) {
+    const answer = await ada.post(stove, { form: { ...(await openForm(ada, stove)), ...itemEntry({ ...entry, holder }) } });
+    expect(answer.status()).toBe(400);
+    expect(await answer.text()).toContain(refused);
+  }
+  expect(await use(agent, "read_item", { item })).toEqual(lent);
+
+  // The same change can say who has the piece that it adds.
+  const raised = await use(agent, "update_item", { item, version: lent.version, count: 2, heldByOwner: false });
+  expect(raised).toMatchObject({ holder: "Unknown: 1, Fay: 1", heldCount: 0, onHand: 1 });
+  await page.goto(stove);
+  await page.getByLabel("Who has").selectOption("I have it");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(holder(page)).toHaveText("Ada: 1, Fay: 1");
 });
 
 test("a lower count never leaves Ada with more slings than are on hand, on the phone, for the agent or by an import", async ({ page, app, ada, dia }) => {

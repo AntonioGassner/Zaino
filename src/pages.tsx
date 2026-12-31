@@ -1584,6 +1584,7 @@ function ItemForm(props: {
 }) {
   const { action, owner, item, typed, problem, button, children } = props;
   const isAway = item !== undefined && onHand(item) < item.count;
+  const isNoneOnHand = item !== undefined && onHand(item) === 0;
   return (
     // Browsers would otherwise suggest what one person typed to the next person on the same phone.
     <form method="post" action={action} enctype="multipart/form-data" autocomplete="off">
@@ -1606,7 +1607,8 @@ function ItemForm(props: {
         />
       </label>
       <DifferenceFields typed={typed} />
-      {owner.kind === "personal" && (
+      {owner.kind === "personal" && isNoneOnHand && <input type="hidden" name="holder" value="kept" />}
+      {owner.kind === "personal" && !isNoneOnHand && (
         <label>
           {isAway ? "Who has the pieces that are neither lent nor stored" : "Who has it"}
           <select name="holder">

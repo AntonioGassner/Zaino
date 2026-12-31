@@ -35,6 +35,7 @@ import {
   heaviestGrams,
   highestCount,
   holderOf,
+  holderProblem,
   listItems,
   longestText,
   noSupply,
@@ -110,7 +111,7 @@ const itemFields = {
   condition,
   heldByOwner: z
     .boolean()
-    .describe("Whether the owner has all the pieces on hand, which are neither lent nor in a stash. Only for the person's own items. false when it is unknown. Leave it out of a change to keep what is recorded, which can be only some of them."),
+    .describe("Whether the owner has all the pieces on hand, which are neither lent nor in a stash. Only for the person's own items. false when it is unknown. Leave it out of a change to keep what is recorded, which can be only some of them, and while none is on hand."),
   supply: suppliesLeft.nullable().describe("What is left of something that gets used up, such as gas or tea. null for other gear."),
   location: fact.describe("Where the pieces on hand are. null when it is unknown. Gear in a stash is at that stash, whatever this says."),
 };
@@ -173,7 +174,7 @@ function createServer(env: Env, person: Person, agentId: string, confirmAt: URL)
     if (item?.lastChange !== version) refuse(changedSince("item"));
     const entry = { ...item, heldByOwner: null, photo: null, ...changes };
     refuseHolder(owner, entry);
-    const problem = countProblem(item, entry.count);
+    const problem = countProblem(item, entry.count) ?? holderProblem(owner, item, entry);
     if (problem) refuse(problem);
     if (!(await editItem(env, owner, id, entry, changeOf(version)))) refuse(changedSince("item"));
     return readItem(owner, id);

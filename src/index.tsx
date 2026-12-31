@@ -37,6 +37,7 @@ import {
   countProblem,
   editItem,
   findItem,
+  holderProblem,
   isChange,
   isNewId,
   listItems,
@@ -249,7 +250,9 @@ app.post("/items/:id", openOwnerOf("items"), requireManager, async (c) => {
   const entry = await readItemEntry(c.var.space, form);
   if ("problem" in entry) return showItem(c, 400, entry.problem, form);
   const item = await findItem(c.env.DB, c.var.space, id);
-  const problem = item && countProblem(item, entry.count);
+  // An older form may have offered the choice, and is refused below.
+  const isCurrent = item?.lastChange === form.seen;
+  const problem = item && (countProblem(item, entry.count) ?? (isCurrent ? holderProblem(c.var.space, item, entry) : null));
   if (problem) return showItem(c, 400, problem, form);
   if (isChange(form) && (await editItem(c.env, c.var.space, id, entry, form))) return c.redirect(`/items/${id}`, 303);
   // What was typed is not filled in again, because the other fields would undo the newer change.

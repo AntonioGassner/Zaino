@@ -316,6 +316,14 @@ export function countProblem(item: Item, count: number) {
     : null;
 }
 
+/** Why the entry cannot tell who has the pieces on hand. null when it can, or when it does not say. */
+export function holderProblem(owner: Space, item: Item, { count, heldByOwner }: Pick<ItemEntry, "count" | "heldByOwner">) {
+  // While none is there, only a piece that the entry adds can have a holder.
+  return owner.kind === "personal" && heldByOwner !== null && onHand(item) === 0 && count === item.count
+    ? "None of the pieces is on hand, so nobody can be said to have them. Nothing was changed."
+    : null;
+}
+
 /** What the loans of one holder have in common. Two people with an account can have the same name. */
 export const holderKey = ({ holderId, holder }: Loan) => holderId ?? `without an account: ${holder}`;
 

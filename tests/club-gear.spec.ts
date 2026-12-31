@@ -42,6 +42,21 @@ test("the club's rope at a known shed is available although nobody has it, on th
   expect((await ada.get(rope)).status()).toBe(404);
 });
 
+test("gear of the club can be edited while all of it is lent, on the phone and by the agent", async ({ page, app, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", dia);
+  const rope = await addItemDirectly(dia, { name: "Example rope", condition: "good" }, undefined, club);
+  await lendDirectly(dia, rope, { name: "Fay" });
+  await signIn(page, "Dia");
+  await page.goto(rope);
+  await page.getByLabel("Where it is").fill("Example shed");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(fact(page, "Location")).toHaveText("Example shed, when it is not lent");
+  const agent = await clientOf(app, dia);
+  const { version } = await use(agent, "read_item", { item: idOf(rope) });
+  const renamed = await use(agent, "update_item", { item: idOf(rope), version, name: "Example long rope", heldByOwner: false });
+  expect(renamed).toMatchObject({ name: "Example long rope", holder: "Fay", heldCount: 0 });
+});
+
 test("the club's usable pieces are those at the shed and in the stash, without the lent ones, and outsiders change none", async ({ app, ada, bo, cy, dia }) => {
   const club = await addSpace(app, "association", "Example Club", dia);
   await giveAccess(dia, club, cy);
