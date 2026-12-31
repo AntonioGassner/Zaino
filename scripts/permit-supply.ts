@@ -9,8 +9,8 @@ export function permitStatement(deposit: string, taker: string, end = false) {
   return end
     ? `DELETE FROM supply_permissions WHERE deposit_id = ${quote(deposit)} AND taker_id = ${quote(taker)} RETURNING deposit_id;`
     : `INSERT INTO supply_permissions (deposit_id, taker_id)
-       SELECT deposits.id, people.id FROM deposits, people
-       WHERE deposits.id = ${quote(deposit)} AND count > 0 AND people.id = ${quote(taker)}
+       SELECT deposits.id, people.id FROM deposits JOIN items ON items.id = item_id, people
+       WHERE deposits.id = ${quote(deposit)} AND deposits.count > 0 AND fill IS NOT NULL AND people.id = ${quote(taker)}
        ON CONFLICT DO UPDATE SET taker_id = excluded.taker_id RETURNING deposit_id;`;
 }
 

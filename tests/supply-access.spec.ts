@@ -96,6 +96,9 @@ test("someone at this computer lets Cy take Ada's canisters and ends it, and an 
   await expect(page.getByRole("alert")).toContainText("Zaino has no permission for you to take these supplies of Ada.");
   expect(await recordsOf(dia, Object.keys(before))).toEqual(before);
 
+  await permitDirectly(ada, await addItemDirectly(ada, { name: "Example tarp", condition: "good" }), dia);
+  const tarp = await depositDirectly(dia, stash, "Example tarp");
+  expect(runScript("supply:permit", app.state, idOf(tarp), code), "a tarp is no supply").toMatchObject(refused);
   await withdrawDirectly(ada, deposit, "2");
   expect(runScript("supply:permit", app.state, idOf(deposit), code), "nothing is left there").toMatchObject(refused);
 });
