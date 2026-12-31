@@ -9,5 +9,6 @@ WHERE holder_id = owner_id;
 
 ALTER TABLE items DROP COLUMN holder_id;
 
--- How many of the lent pieces their owner was known to have, which a return restores.
+-- How many of the lent or stored pieces their owner was known to have before, which a return restores.
 ALTER TABLE loans ADD COLUMN held_count INTEGER NOT NULL DEFAULT 0 CHECK (held_count BETWEEN 0 AND count);
+ALTER TABLE deposits ADD COLUMN held_count INTEGER NOT NULL DEFAULT 0 CHECK (held_count BETWEEN 0 AND count);

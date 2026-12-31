@@ -5,6 +5,7 @@ import {
   endPermissions,
   splitItem,
   supplyColumns,
+  takeFrom,
   type Change,
   type Item,
   type State,
@@ -228,8 +229,9 @@ export async function deposit(
     db
       .prepare(
         `INSERT INTO deposits (id, item_id, stash_id, count, depositor_id, depositor_name, recorder_id, deposited_on,
-           last_holder_id, last_holder_name, last_checked_at)
-         SELECT ?1, items.id, ?3, ?4, ?5, ?6, ?7, ?8, CASE WHEN ?9 THEN ?5 WHEN held_count >= ?4 THEN owner_id END, ?6, items.last_checked_at
+           last_holder_id, last_holder_name, last_checked_at, held_count)
+         SELECT ?1, items.id, ?3, ?4, ?5, ?6, ?7, ?8, CASE WHEN ?9 IS NOT NULL THEN ?5 WHEN held_count >= ?4 THEN owner_id END, ?6,
+           items.last_checked_at, coalesce((SELECT loans.held_count FROM loans WHERE loans.id = ?9), min(held_count, ?4))
          FROM items WHERE items.id = ?2 AND changes() = 1`,
       )
       .bind(
@@ -241,7 +243,7 @@ export async function deposit(
         gear.depositorId ? null : gear.depositor,
         recorder.id,
         day,
-        gear.loanId ? 1 : 0,
+        gear.loanId,
       ),
     db
       .prepare("UPDATE items SET held_count = max(held_count - ?, 0) WHERE id = ? AND changes() = 1")
@@ -262,26 +264,25 @@ export async function withdraw(
   depositId: string,
   { newId, pieces, seen }: { newId: string; pieces: number; seen: string },
 ) {
+  const isPossible = `last_change = ?3 AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE id = ?2)
+    AND id = (SELECT item_id FROM deposits WHERE deposits.id = ?4 AND deposits.count >= ?5 AND ${canTake})`;
   const [, , , , taken] = await db.batch<{ ownItem: string | null }>([
-    // What their owner takes back is on hand again and with them, which says nothing about the other pieces.
+    // This comes first, because an owner needs no loan and the deposit still has the held_count from before.
     db
       .prepare(
-        `UPDATE items SET last_change = ?2, held_count = held_count + CASE owner_id WHEN ?1 THEN ?5 ELSE 0 END
-         WHERE last_change = ?3 AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE id = ?2)
-           AND id = (SELECT item_id FROM deposits WHERE deposits.id = ?4 AND deposits.count >= ?5 AND ${canTake})`,
+        `INSERT INTO loans (id, item_id, count, held_count, holder_id)
+         SELECT ?2, id, ?5, (SELECT min(deposits.held_count, ?5) FROM deposits WHERE deposits.id = ?4), ?1 FROM items
+         WHERE owner_id <> ?1 AND ${isPossible}`,
       )
       .bind(taker.id, newId, seen, depositId, pieces),
-    db.prepare("UPDATE deposits SET count = count - ? WHERE id = ? AND changes() = 1").bind(pieces, depositId),
+    // What their owner takes back is on hand again and with them, which says nothing about the other pieces.
+    db
+      .prepare(`UPDATE items SET last_change = ?2, held_count = held_count + CASE owner_id WHEN ?1 THEN ?5 ELSE 0 END WHERE ${isPossible}`)
+      .bind(taker.id, newId, seen, depositId, pieces),
     db
       .prepare("INSERT INTO withdrawals (id, deposit_id, taker_id, count) SELECT ?, ?, ?, ? WHERE changes() = 1")
       .bind(newId, depositId, taker.id, pieces),
-    db
-      .prepare(
-        `INSERT INTO loans (id, item_id, count, holder_id)
-         SELECT ?1, items.id, ?2, ?3 FROM items JOIN deposits ON item_id = items.id
-         WHERE deposits.id = ?4 AND items.owner_id <> ?3 AND changes() = 1`,
-      )
-      .bind(newId, pieces, taker.id, depositId),
+    takeFrom(db, depositId, pieces),
     db
       .prepare(
         `SELECT CASE owner_id WHEN taker_id THEN items.id END AS ownItem

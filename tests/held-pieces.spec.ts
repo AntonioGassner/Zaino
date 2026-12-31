@@ -103,6 +103,45 @@ test("lending or storing takes the sling that Ada has first, and she has it agai
   expect(await read()).toMatchObject({ holder: "Ada: 2, Unknown: 2", heldCount: 2 });
 });
 
+test("the sling that Ada has is hers again after others stored it, took it and brought it back", async ({ app, ada, bo, dia }) => {
+  const { stash, slings } = await retrievedSlings(app, { ada, dia });
+  await giveAccess(dia, stash, bo);
+  const agent = await clientOf(app, ada);
+  const read = () => use(agent, "read_item", { item: idOf(slings) });
+  const restored = { holder: "Ada: 1, Unknown: 3", heldCount: 1, onHand: 4, loans: [], stored: [] };
+  const giveBack = async (loan: string) => {
+    expect((await bo.post(`${loan}/return`, { form: await openForm(bo, loan) })).status()).toBe(200);
+  };
+
+  await permitDirectly(ada, slings, dia);
+  await giveBack(await withdrawDirectly(bo, await depositDirectly(dia, stash, "Example sling")));
+  expect(await read()).toMatchObject(restored);
+
+  // Two pieces, of which Ada is known to have one. Bo borrows them, leaves them in the stash and takes them one by one.
+  await lendDirectly(ada, slings, { person: await personalCode(bo) }, "2");
+  const deposit = await depositDirectly(bo, stash, "Example sling", "2");
+  const [first, second] = [await withdrawDirectly(bo, deposit), await withdrawDirectly(bo, deposit)];
+  await giveBack(first);
+  await giveBack(second);
+  expect(await read()).toMatchObject(restored);
+
+  // Both stored slings are found worn, which makes them an item of their own.
+  await permitDirectly(ada, slings, dia);
+  const left = await depositDirectly(dia, stash, "Example sling", "2");
+  const opened = await openForm(bo, left);
+  const marked = await bo.post(`${left}/condition`, { form: { ...opened, condition: "worn" } });
+  const worn = new URL(marked.url()).pathname;
+  const { items } = await use(agent, "list_items", { space: await personalCode(ada) });
+  const { id } = items.find(({ condition }: { condition: string }) => condition === "worn");
+  const [known, unknown] = [await withdrawDirectly(bo, worn), await withdrawDirectly(bo, worn)];
+  await giveBack(unknown);
+  const { version } = await use(agent, "read_item", { item: id });
+  await use(agent, "update_item", { item: id, version, heldByOwner: false });
+  await giveBack(known);
+  expect(await use(agent, "read_item", { item: id })).toMatchObject({ holder: "Ada: 1, Unknown: 1", heldCount: 1 });
+  expect(await read()).toMatchObject({ holder: null, count: 2 });
+});
+
 test("a repeated or older retrieval claims no other sling, and Bo can neither take nor read them", async ({ app, ada, bo, dia }) => {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
   const slings = await addItemDirectly(ada, { name: "Example sling", count: "5", condition: "good", location: "Example shed" });

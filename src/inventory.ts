@@ -561,14 +561,21 @@ function moveDeposit(db: D1Database, id: string, newId: string, pieces: number) 
     db
       .prepare(
         `INSERT INTO deposits (id, item_id, stash_id, count, depositor_id, depositor_name, recorder_id, deposited_on,
-           last_holder_id, last_holder_name, last_checked_at)
+           last_holder_id, last_holder_name, last_checked_at, held_count)
          SELECT ?1, ?1, stash_id, ?3, depositor_id, depositor_name, recorder_id, deposited_on,
-           last_holder_id, last_holder_name, last_checked_at
+           last_holder_id, last_holder_name, last_checked_at, min(held_count, ?3)
          FROM deposits WHERE id = ?2 AND changes() = 1`,
       )
       .bind(newId, id, pieces),
-    db.prepare("UPDATE deposits SET count = count - ? WHERE id = ? AND changes() = 1").bind(pieces, id),
+    takeFrom(db, id, pieces),
   ];
+}
+
+/** Takes pieces from the deposit if the statement before it did something. Those that the owner was known to have go first. */
+export function takeFrom(db: D1Database, depositId: string, pieces: number) {
+  return db
+    .prepare("UPDATE deposits SET count = count - ?1, held_count = max(held_count - ?1, 0) WHERE id = ?2 AND changes() = 1")
+    .bind(pieces, depositId);
 }
 
 /**
