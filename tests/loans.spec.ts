@@ -16,6 +16,7 @@ import {
   personalCode,
   recordsOf,
   redPhoto,
+  signedOut,
   signIn,
   test,
 } from "./support/test.ts";
@@ -300,8 +301,8 @@ test("months later the club still lists its sack under Dia, who sees it only as 
   const before = [await recordsOf(ada, [`${club}/lent`, sack]), await recordsOf(dia, ["/borrowed", borrowed])];
   const form = { ...(await openForm(dia, borrowed)), person: await personalCode(bo), name: "", pieces: "1", id: crypto.randomUUID() };
   const changes = [`${borrowed}/return`, `${borrowed}/handover`, `${sack}${borrowed}/return`, `${sack}/lend`];
-  const signedOut = { headers: { origin: app.url, cookie: "__Host-session=guess" } };
-  for (const [person, options, status] of [[bo, {}, 404], [request, signedOut, 401]] as const) {
+  const noSession = signedOut(app);
+  for (const [person, options, status] of [[bo, {}, 404], [request, noSession, 401]] as const) {
     for (const refusal of [
       ...(await Promise.all([`${club}/lent`, borrowed, `${borrowed}/photo`, `${sack}/lend`].map((path) => person.get(path, options)))),
       ...(await Promise.all(changes.map((path) => person.post(path, { ...options, form })))),
@@ -310,7 +311,7 @@ test("months later the club still lists its sack under Dia, who sees it only as 
       expect(await refusal.text()).not.toMatch(/Example|Dia|Ada/);
     }
   }
-  for (const path of ["/lent", "/borrowed"]) expect((await request.get(path, signedOut)).status()).toBe(401);
+  for (const path of ["/lent", "/borrowed"]) expect((await request.get(path, noSession)).status()).toBe(401);
   for (const path of [`${sack}/lend`, `${sack}${borrowed}/return`]) expect((await cy.post(path, { form })).status()).toBe(403);
   expect(await (await cy.get(sack)).text()).not.toMatch(/Record return|\/lend"/);
   expect([await recordsOf(ada, Object.keys(before[0])), await recordsOf(dia, Object.keys(before[1]))]).toEqual(before);

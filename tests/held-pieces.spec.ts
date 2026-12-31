@@ -1,7 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { clientOf, idOf, refusal, use } from "./support/agent.ts";
+import { clientOf, refusal, use } from "./support/agent.ts";
 import type { App } from "./support/app.ts";
-import type { Person } from "./support/provider.ts";
 import {
   addItemDirectly,
   addSpace,
@@ -10,6 +9,7 @@ import {
   fact,
   giveAccess,
   hiddenFields,
+  idOf,
   itemEntry,
   lendDirectly,
   openForm,
@@ -21,9 +21,8 @@ import {
   test,
   upload,
   withdrawDirectly,
+  type People,
 } from "./support/test.ts";
-
-type People = Record<Lowercase<Person>, APIRequestContext>;
 
 /** Ada's slings, all on hand. She has those that she took back from Dia's stash, and nobody said who has the others. */
 async function retrievedSlings(app: App, { ada, dia }: Pick<People, "ada" | "dia">, { count = "4", held = "1" } = {}) {

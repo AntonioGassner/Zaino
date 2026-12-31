@@ -1,4 +1,4 @@
-import { clientOf, idOf, use } from "./support/agent.ts";
+import { clientOf, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addNoteDirectly,
@@ -9,6 +9,7 @@ import {
   expectColour,
   fact,
   giveAccess,
+  idOf,
   itemEntry,
   lendDirectly,
   openForm,
@@ -17,6 +18,7 @@ import {
   personalCode,
   recordsOf,
   redPhoto,
+  signedOut,
   signIn,
   test,
   withdrawDirectly,
@@ -101,7 +103,7 @@ test("after losing access to the stash, Cy can still see and return what they to
   await page.reload();
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   const before = await recordsOf(dia, [stash, deposit]);
-  for (const path of [stash, `${stash}/deposits/new`, deposit, `${deposit}/photo`, canister, `/gear/${loan.split("/")[2]}/permission`]) {
+  for (const path of [stash, `${stash}/deposits/new`, deposit, `${deposit}/photo`, canister, `/gear/${idOf(loan)}/permission`]) {
     expect((await cy.get(path)).status(), path).toBe(404);
   }
   for (const [action, form] of [["withdraw", taking], ["sighting", checking], ["condition", checking]] as const) {
@@ -143,18 +145,18 @@ test("nobody without a role reads or changes the stash, and no member can deposi
   const deposit = await depositDirectly(dia, stash, "Example lamp");
   const before = [await recordsOf(dia, [stash, deposit]), await recordsOf(ada, ["/", lamp, privatePot]), await recordsOf(bo, [others, loan])];
   for (const page of Object.values(before[0])) expect(page).not.toMatch(/private|2 pieces|<dd>2/);
-  for (const secret of [await personalCode(ada), lamp.split("/")[2]]) expect(before[0][deposit]).not.toContain(secret);
+  for (const secret of [await personalCode(ada), idOf(lamp)]) expect(before[0][deposit]).not.toContain(secret);
 
-  const signedOut = { headers: { origin: app.url, cookie: "__Host-session=guess" } };
+  const noSession = signedOut(app);
   const form = { ...(await openForm(dia, deposit)), pieces: "1", day: "2026-03-05", condition: "broken", person: await personalCode(bo) };
-  const [itemId, loanId] = [privatePot, loan].map((path) => path.split("/")[2]);
+  const [itemId, loanId] = [privatePot, loan].map(idOf);
   const reads = [stash, `${stash}/deposits/new`, deposit, `${deposit}/photo`, `/gear/${itemId}/permission`];
   const changes = [
     ...["withdraw", "sighting", "condition"].map((action) => `${deposit}/${action}`),
     `${stash}/deposits/new/${itemId}`,
     `/gear/${itemId}/permission`,
   ];
-  for (const [person, options, status] of [[bo, {}, 404], [request, signedOut, 401]] as const) {
+  for (const [person, options, status] of [[bo, {}, 404], [request, noSession, 401]] as const) {
     for (const refusal of [
       ...(await Promise.all(reads.map((path) => person.get(path, options)))),
       ...(await Promise.all(changes.map((path) => person.post(path, { ...options, form })))),
@@ -163,11 +165,11 @@ test("nobody without a role reads or changes the stash, and no member can deposi
       expect(await refusal.text()).not.toMatch(/Example|Ada|Dia/);
     }
   }
-  expect((await request.get("/stored", signedOut)).status()).toBe(401);
+  expect((await request.get("/stored", noSession)).status()).toBe(401);
 
   for (const member of [cy, dia]) {
     expect(await (await member.get(`${stash}/deposits/new`)).text()).toContain("There is no gear that you can deposit");
-    for (const gear of [itemId, loanId, lamp.split("/")[2], "guess"]) {
+    for (const gear of [itemId, loanId, idOf(lamp), "guess"]) {
       const path = `${stash}/deposits/new/${gear}`;
       for (const refusal of [await member.get(path), await member.get(`${path}/photo`), await member.post(path, { form })]) {
         expect(refusal.status()).toBe(404);
@@ -181,7 +183,7 @@ test("nobody without a role reads or changes the stash, and no member can deposi
 test("a permission covers one deposit of that gear, and ends when it is used, taken back or the gear moves on", async ({ page, app, ada, bo, cy, dia }) => {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
   const lamp = await addItemDirectly(ada, { name: "Example lamp", count: "4" });
-  const permission = `/gear/${lamp.split("/")[2]}/permission`;
+  const permission = `/gear/${idOf(lamp)}/permission`;
   const diasCode = await personalCode(dia);
   const allowed = async () => (await (await dia.get(`${stash}/deposits/new`)).text()).includes("Allowed by Ada");
   for (const [mistake, problem] of [
@@ -244,7 +246,7 @@ test("a permission that ended stays ended when the pieces or the giver's access 
 
   const edit = async (count: string) => cy.post(rope, { form: { ...(await openForm(cy, rope)), ...itemEntry({ name: "Example rope", count }) } });
   const correct = async (from: string, to: string) =>
-    ada.post(`${from}/owner`, { form: { ...(await openForm(ada, from)), owner: to.split("/")[2] } });
+    ada.post(`${from}/owner`, { form: { ...(await openForm(ada, from)), owner: idOf(to) } });
   const revoke = async (administrator: typeof ada, space: string) =>
     administrator.post(`${space}/access/revoke`, { form: { person: await personalCode(cy) } });
   for (const [reason, gear, end, restore] of [
@@ -265,7 +267,7 @@ test("a permission that ended stays ended when the pieces or the giver's access 
     await end();
     expect(await allowed(), reason).toBe(false);
     await restore();
-    expect((await cy.get(`/gear/${gear.split("/")[2]}/permission`)).status(), reason).toBe(200);
+    expect((await cy.get(`/gear/${idOf(gear)}/permission`)).status(), reason).toBe(200);
     expect(await allowed(), reason).toBe(false);
   }
 });
@@ -377,7 +379,7 @@ test("a club's administrators and members deposit its gear, Fay's loan included,
   expect(await (await cy.get(`${stash}/deposits/new`)).text()).toContain("There is no gear that you can deposit");
   // Bo is a contributor of the club, who can deposit what is on hand but neither end a loan nor let others record it.
   await expect(depositForm(bo, stash, "Example fin")).rejects.toThrow();
-  expect((await bo.get(`/gear/${rope.split("/")[2]}/permission`)).status()).toBe(404);
+  expect((await bo.get(`/gear/${idOf(rope)}/permission`)).status()).toBe(404);
   const bos = await depositDirectly(bo, stash, "Example rope");
   expect(await (await cy.get(bos)).text()).toMatch(/Left by<\/dt><dd>Bo<.*Last recorded holder<\/dt><dd>Unknown</s);
   // All of the rope is at the stash, so whoever saw it saw it there.
@@ -387,7 +389,7 @@ test("a club's administrators and members deposit its gear, Fay's loan included,
   expect(await (await cy.get(deposit)).text()).toMatch(/Example Club<.*Left by<\/dt><dd>Fay<.*Recorded by<\/dt><dd>Ada</s);
   expect(await (await ada.get(`${club}/lent`)).text()).toContain("Nothing is lent");
 
-  const change = async () => ({ seen: (await openForm(cy, deposit)).seen, change: crypto.randomUUID(), owner: right.split("/")[2] });
+  const change = async () => ({ seen: (await openForm(cy, deposit)).seen, change: crypto.randomUUID(), owner: idOf(right) });
   const before = await recordsOf(cy, [deposit]);
   for (const person of [cy, dia]) expect((await person.post(`${fin}/owner`, { form: await change() })).status()).toBe(404);
   expect((await bo.post(`${fin}/owner`, { form: await change() })).status()).toBe(403);

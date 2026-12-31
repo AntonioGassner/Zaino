@@ -21,9 +21,6 @@ export async function openClient(app: Pick<App, "url">, key: string) {
 
 export const clientOf = async (app: Pick<App, "url">, person: APIRequestContext) => openClient(app, await agentKey(person));
 
-/** The identifier in the path of a record, as agents use it. */
-export const idOf = (path: string) => path.split("/").at(-1)!;
-
 /** What the tool answers when it does what was asked. */
 export async function use(agent: Client, tool: string, input: Record<string, unknown> = {}) {
   const { text, isError } = await callTool(agent, tool, input);

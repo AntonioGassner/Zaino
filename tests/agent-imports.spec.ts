@@ -1,7 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { alter } from "./support/app.ts";
-import { clientOf, idOf, openClient, openRequests, refusal, use } from "./support/agent.ts";
-import { addItemDirectly, addSpace, expect, giveAccess, personalCode, recordsOf, redPhoto, signIn, test } from "./support/test.ts";
+import { clientOf, openClient, openRequests, refusal, use } from "./support/agent.ts";
+import { addItemDirectly, addSpace, expect, giveAccess, idOf, personalCode, recordsOf, redPhoto, signIn, test } from "./support/test.ts";
 
 /** The path of the only request that waits for the person. */
 async function openRequest(person: APIRequestContext) {

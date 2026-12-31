@@ -1,4 +1,16 @@
-import { addItem, addItemDirectly, addKitDirectly, expect, itemEntry, openForm, openSplitForm, redPhoto, signIn, test } from "./support/test.ts";
+import {
+  addItem,
+  addItemDirectly,
+  addKitDirectly,
+  expect,
+  idOf,
+  itemEntry,
+  openForm,
+  openSplitForm,
+  redPhoto,
+  signIn,
+  test,
+} from "./support/test.ts";
 
 test("Ada's only stove is in two kits and counts once in her inventory", async ({ page }) => {
   await signIn(page, "Ada");
@@ -93,12 +105,11 @@ test("a kit with a missing name or something that is not Ada's gear is not saved
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
   const pot = await addItemDirectly(bo, { name: "Example pot" });
   const kit = await addKitDirectly(ada, "Example kit", [lamp]);
-  const id = (path: string) => path.split("/").at(-1)!;
   const opened = { ...(await openForm(ada, "/kits/new")), ...(await openForm(ada, kit)) };
 
-  for (const mistake of [{ name: " " }, { name: "x".repeat(201) }, { "items[]": id(pot) }, { "items[]": "guess" }]) {
+  for (const mistake of [{ name: " " }, { name: "x".repeat(201) }, { "items[]": idOf(pot) }, { "items[]": "guess" }]) {
     for (const path of ["/kits", kit]) {
-      const form = { ...opened, name: "Changed", "items[]": id(lamp), ...mistake };
+      const form = { ...opened, name: "Changed", "items[]": idOf(lamp), ...mistake };
       const refusal = await ada.post(path, { form });
       expect(refusal.status()).toBe(400);
       expect(await refusal.text()).not.toContain("Example pot");
@@ -114,7 +125,7 @@ test("a kit with a missing name or something that is not Ada's gear is not saved
 test("sending one kit form twice makes one kit and changes it once", async ({ ada }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
   const opened = await openForm(ada, "/kits/new");
-  const form = { ...opened, name: "Example kit", "items[]": lamp.split("/").at(-1)! };
+  const form = { ...opened, name: "Example kit", "items[]": idOf(lamp) };
 
   for (const _ of [1, 2]) expect((await ada.post("/kits", { form })).status()).toBe(200);
 

@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { request as startRequest, type IncomingMessage } from "node:http";
 import { text } from "node:stream/consumers";
 import { alter } from "./support/app.ts";
-import { agentKey, clientOf, idOf, openClient, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
+import { agentKey, clientOf, openClient, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addKitDirectly,
@@ -11,6 +11,7 @@ import {
   expect,
   expectColour,
   fact,
+  idOf,
   openForm,
   personalCode,
   recordsOf,

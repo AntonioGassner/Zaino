@@ -1,4 +1,4 @@
-import { clientOf, idOf, refusal, use } from "./support/agent.ts";
+import { clientOf, refusal, use } from "./support/agent.ts";
 import { runScript } from "./support/app.ts";
 import {
   addItemDirectly,
@@ -6,12 +6,14 @@ import {
   depositDirectly,
   expect,
   giveAccess,
+  idOf,
   openForm,
   permitDirectly,
   permitTaking,
   personalCode,
   recordsOf,
   redPhoto,
+  signedOut,
   signIn,
   test,
   withdrawDirectly,
@@ -37,8 +39,8 @@ test("signed-out visitors and an administrator elsewhere get no batches, totals 
   const asked = "?kind=Example+canister&distinction=&fill=full";
   expect(await (await dia.get(`${stash}${asked}`)).text()).toMatch(/2 full, 460 g.*Use the oldest first.*Example valve/s);
   const form = { ...(await openForm(dia, deposit)), pieces: "1", fill: "partial", amount: "1", estimated: "on", condition: "broken" };
-  const signedOut = { headers: { origin: app.url, cookie: "__Host-session=guess" } };
-  for (const [person, options, status] of [[bo, {}, 404], [request, signedOut, 401]] as const) {
+  const noSession = signedOut(app);
+  for (const [person, options, status] of [[bo, {}, 404], [request, noSession, 401]] as const) {
     for (const answer of [
       ...(await Promise.all([stash, `${stash}${asked}`, deposit, `${deposit}/photo`].map((path) => person.get(path, options)))),
       ...(await Promise.all(["withdraw", "amount", "condition", "sighting"].map((action) => person.post(`${deposit}/${action}`, { ...options, form })))),
@@ -61,7 +63,7 @@ test("signed-out visitors and an administrator elsewhere get no batches, totals 
   ] as const) {
     expect(await refusal(agent, tool, input), tool).toBe("There is nothing here that you can see.");
     const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: input } };
-    expect((await request.post("/mcp", { ...signedOut, data: call })).status(), tool).toBe(401);
+    expect((await request.post("/mcp", { ...noSession, data: call })).status(), tool).toBe(401);
   }
   const elsewhere = await (await bo.get(`${others}${asked}`)).text();
   expect(elsewhere).toContain("No usable Example canister here meets this request");

@@ -1,8 +1,9 @@
-import { clientOf, idOf, readPhoto, refusal, use } from "./support/agent.ts";
+import { clientOf, readPhoto, refusal, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   expect,
   fact,
+  idOf,
   permitTaking,
   personalCode,
   recordsOf,

@@ -27,6 +27,9 @@ export const testWithoutApp = base.extend<{ newPeople: void }, { provider: Provi
   ],
 });
 
+/** Direct requests as each of the fictional people. */
+export type People = Record<Lowercase<Person>, APIRequestContext>;
+
 /** Direct requests with a person's own session, sent the way the app's forms send them. */
 function signedIn(person: Person) {
   return async (
@@ -41,7 +44,7 @@ function signedIn(person: Person) {
 }
 
 /** Each worker also keeps one app running, where every test's people start with empty inventories and no shared spaces. */
-export const test = testWithoutApp.extend<Record<Lowercase<Person>, APIRequestContext>, { app: App }>({
+export const test = testWithoutApp.extend<People, { app: App }>({
   app: [
     async ({ provider }, use) => {
       using state = temporaryState();
@@ -57,6 +60,12 @@ export const test = testWithoutApp.extend<Record<Lowercase<Person>, APIRequestCo
   dia: signedIn("Dia"),
   baseURL: async ({ app }, use) => use(app.url),
 });
+
+/** What a request sends that comes from the app's own page with a guessed session. */
+export const signedOut = (app: App) => ({ headers: { origin: app.url, cookie: "__Host-session=guess" } });
+
+/** The identifier in the path of a record or a space, as forms and agents use it. */
+export const idOf = (path: string) => path.split("/").at(-1)!;
 
 export async function signIn(page: Page, person: Person) {
   await page.goto("/");
@@ -186,7 +195,7 @@ export async function lendDirectly(owner: APIRequestContext, item: string, holde
 /** Makes a kit of the items at these paths, as `addItemDirectly` adds an item. */
 export async function addKitDirectly(person: APIRequestContext, name: string, items: string[], association = "") {
   const form = new URLSearchParams({ ...(await openForm(person, `${association}/kits/new`)), name });
-  for (const item of items) form.append("items[]", item.replace("/items/", ""));
+  for (const item of items) form.append("items[]", idOf(item));
   const added = await person.post("/kits", { data: form.toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
   expect(added.status()).toBe(200);
   return new URL(added.url()).pathname;
@@ -236,7 +245,7 @@ export async function addNoteDirectly(person: APIRequestContext, gear: string, a
 
 /** Lets someone record the deposit of all pieces of the item or the loan at this path, with direct requests. */
 export async function permitDirectly(giver: APIRequestContext, gear: string, recorder: APIRequestContext) {
-  const path = `/gear/${gear.split("/").at(-1)}/permission`;
+  const path = `/gear/${idOf(gear)}/permission`;
   const page = await (await giver.get(path)).text();
   const pieces = page.match(/name="pieces" value="(\d+)"/)![1];
   const form = { ...hiddenFields(page), person: await personalCode(recorder), pieces };
@@ -261,14 +270,14 @@ export async function depositDirectly(recorder: APIRequestContext, stash: string
 
 /** Lets someone take the supplies of the deposit at this path, as `npm run supply:permit` does. */
 export async function permitTaking(app: App, deposit: string, taker: APIRequestContext) {
-  alter(app, "d1/miniflare-D1DatabaseObject", permitStatement(deposit.split("/").at(-1)!, await personalCode(taker)));
+  alter(app, "d1/miniflare-D1DatabaseObject", permitStatement(idOf(deposit), await personalCode(taker)));
 }
 
 /**
  * A stash of Dia's to which Cy contributes, with the paths of its deposits and of the items with Ada's and Bo's canisters. Ada
  * left two full canisters in March and one in June. Bo left a partly used one with an estimate and spoiled tea before that.
  */
-export async function stockStash(app: App, { ada, bo, cy, dia }: Record<Lowercase<Person>, APIRequestContext>) {
+export async function stockStash(app: App, { ada, bo, cy, dia }: People) {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
   await giveAccess(dia, stash, cy);
   const leave = async (owner: APIRequestContext, item: string, name: string, pieces: string, day: string) => {

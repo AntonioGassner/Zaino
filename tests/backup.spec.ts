@@ -4,7 +4,7 @@ import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "no
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createKeys, open, seal } from "../scripts/sealed-file.ts";
-import { agentKey, clientOf, idOf, openClient, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
+import { agentKey, clientOf, openClient, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import { alter, initialize, makeKeys, runScript, startApp, startScript, storedPhotos, temporaryState, type App } from "./support/app.ts";
 import { people, type Person, type Provider } from "./support/provider.ts";
 import {
@@ -18,6 +18,7 @@ import {
   expectColour,
   fact,
   giveAccess,
+  idOf,
   importDirectly,
   itemEntry,
   lendDirectly,
@@ -27,14 +28,15 @@ import {
   personalCode,
   recordsOf,
   redPhoto,
+  signedOut,
   signIn,
   signInDirectly,
   stockStash,
   test as base,
   withdrawDirectly,
+  type People,
 } from "./support/test.ts";
 
-type People = Record<Lowercase<Person>, APIRequestContext>;
 type Example = Awaited<ReturnType<typeof fillSource>>;
 
 const adasList = `name,count,weight_grams,condition,location
@@ -378,9 +380,9 @@ test("outsiders, revoked members and signed-out callers get nothing, and Bo can 
   const seen = async () => [await recordsOf(dia, [club, rope, drill, sling, slings, clubKit, `${club}/access`]), await recordsOf(ada, ["/", "/notes", lamp, ...kits])];
   const before = await seen();
   const taken = { ...(await openForm(dia, drill)), ...itemEntry({ name: "Taken" }), person: await personalCode(bo), role: "administrator", lender: "Taken", gear: "Taken", pieces: "1" };
-  const signedOut = { headers: { origin: app.url, cookie: "__Host-session=guess" } };
+  const noSession = signedOut(app);
   const everything = [...shared, ...adas];
-  for (const [person, paths, options, status] of [[ada, shared, {}, 404], [bo, [...everything, older], {}, 404], [request, [...everything, older, tarp, ropeLoan], signedOut, 401]] as const) {
+  for (const [person, paths, options, status] of [[ada, shared, {}, 404], [bo, [...everything, older], {}, 404], [request, [...everything, older, tarp, ropeLoan], noSession, 401]] as const) {
     for (const answer of await Promise.all(paths.map((path) => person.get(path, options)))) {
       expect(answer.status(), answer.url()).toBe(status);
       expect(await answer.text()).not.toMatch(/Example|Fay|Cy/);

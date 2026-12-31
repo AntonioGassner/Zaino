@@ -8,6 +8,7 @@ import {
   expectColour,
   fact,
   giveAccess,
+  idOf,
   itemEntry,
   lendDirectly,
   openForm,
@@ -213,8 +214,8 @@ test("what Cy checks and marks worn in the stash is only what is there, not the 
   await giveAccess(dia, stash, cy);
   const known = { name: "Example sling", count: "5", condition: "good", holder: "owner", location: "Example shed" };
   const slings = await addItemDirectly(ada, known, redPhoto);
-  const form = { ...(await openForm(ada, `/gear/${slings.split("/")[2]}/permission`)), person: await personalCode(cy), pieces: "2" };
-  expect((await ada.post(`/gear/${slings.split("/")[2]}/permission`, { form })).status()).toBe(200);
+  const form = { ...(await openForm(ada, `/gear/${idOf(slings)}/permission`)), person: await personalCode(cy), pieces: "2" };
+  expect((await ada.post(`/gear/${idOf(slings)}/permission`, { form })).status()).toBe(200);
   const deposit = await depositDirectly(cy, stash, "Example sling", "2");
   expect(await (await ada.get(slings)).text()).toMatch(/Ada: 3, Ada until stored: 2<.*Example shed: 3, Example Stash: 2</s);
 

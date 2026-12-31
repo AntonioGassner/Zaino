@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import type { App } from "./support/app.ts";
-import { clientOf, idOf, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
+import { clientOf, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addKitDirectly,
@@ -10,6 +10,7 @@ import {
   expect,
   fact,
   giveAccess,
+  idOf,
   personalCode,
   recordsOf,
   redPhoto,

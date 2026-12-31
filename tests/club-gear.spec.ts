@@ -1,4 +1,4 @@
-import { clientOf, idOf, refusal, use } from "./support/agent.ts";
+import { clientOf, refusal, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addSpace,
@@ -6,6 +6,7 @@ import {
   expect,
   fact,
   giveAccess,
+  idOf,
   itemEntry,
   lendDirectly,
   openForm,

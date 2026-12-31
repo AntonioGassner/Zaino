@@ -6,6 +6,7 @@ import {
   addSpace,
   bluePhoto,
   expect,
+  idOf,
   itemEntry,
   openAddForm,
   openForm,
@@ -13,6 +14,7 @@ import {
   personalCode,
   recordsOf,
   redPhoto,
+  signedOut,
   signInDirectly,
   test,
 } from "./support/test.ts";
@@ -79,7 +81,7 @@ test("Bo sees his own inventory and cannot read or change Ada's lamp", async ({ 
 
 test("a signed-out visitor cannot read or change an inventory", async ({ ada, request, app }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" });
-  const headers = { origin: app.url, cookie: "__Host-session=guess", "x-user": "Ada" };
+  const headers = { ...signedOut(app).headers, "x-user": "Ada" };
   const form = { ...(await openForm(ada, lamp)), ...itemEntry({ name: "Taken" }), owner: "Ada" };
 
   const refusals = [
@@ -108,11 +110,10 @@ test("Bo and a signed-out visitor cannot use Ada's kits, split her count or conf
   const kit = await addKitDirectly(ada, "Example kit", [sling]);
   const split = await openSplitForm(ada, sling);
   const newKit = { ...(await openForm(ada, "/kits/new")), name: "Taken" };
-  const change = { ...(await openForm(ada, kit)), name: "Taken", "items[]": lamp.replace("/items/", "") };
+  const change = { ...(await openForm(ada, kit)), name: "Taken", "items[]": idOf(lamp) };
   const before = await recordsOf(ada, ["/", "/kits", kit, sling, lamp]);
-  const headers = { origin: app.url, cookie: "__Host-session=guess" };
 
-  for (const [visitor, options, status] of [[bo, {}, 404], [request, { headers }, 401]] as const) {
+  for (const [visitor, options, status] of [[bo, {}, 404], [request, signedOut(app), 401]] as const) {
     for (const refusal of [
       await visitor.get(kit, options),
       await visitor.post(kit, { ...options, form: change }),
@@ -124,12 +125,12 @@ test("Bo and a signed-out visitor cannot use Ada's kits, split her count or conf
     }
   }
   for (const path of ["/kits", "/kits/new"]) {
-    expect((await request.get(path, { headers })).status()).toBe(401);
+    expect((await request.get(path, signedOut(app))).status()).toBe(401);
     const bosOwn = await bo.get(path);
     expect(bosOwn.status()).toBe(200);
     expect(await bosOwn.text()).not.toMatch(/Ada|Example/);
   }
-  expect((await request.post("/kits", { headers, form: newKit })).status()).toBe(401);
+  expect((await request.post("/kits", { ...signedOut(app), form: newKit })).status()).toBe(401);
   expect((await bo.post("/kits", { form: newKit })).status()).toBe(409);
   expect(await recordsOf(ada, Object.keys(before))).toEqual(before);
 });
@@ -138,9 +139,9 @@ test("Bo cannot reach Ada's records by reusing their identifiers for his own", a
   const lamp = await addItemDirectly(ada, { name: "Example lamp", weight: "100" });
   const kit = await addKitDirectly(ada, "Example kit", [lamp]);
   const pots = await addItemDirectly(bo, { name: "Example pot", count: "2" });
-  const potId = pots.replace("/items/", "");
+  const potId = idOf(pots);
 
-  const split = { ...(await openSplitForm(bo, pots)), id: lamp.replace("/items/", "") };
+  const split = { ...(await openSplitForm(bo, pots)), id: idOf(lamp) };
   expect((await bo.post(`${pots}/split`, { form: split })).status()).toBe(409);
   const taken = { ...(await openForm(bo, "/kits/new")), id: kit.replace("/kits/", ""), name: "Taken", "items[]": potId };
   expect((await bo.post("/kits", { form: taken })).status()).toBe(404);
@@ -186,7 +187,7 @@ test("sending one add form twice adds one item", async ({ ada }) => {
 
 test("Bo cannot reuse the identifier of Ada's lamp for his own item", async ({ ada, bo }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp", weight: "100" });
-  const form = { ...(await openAddForm(bo)), id: lamp.replace("/items/", ""), ...itemEntry({ name: "Taken", weight: "1" }) };
+  const form = { ...(await openAddForm(bo)), id: idOf(lamp), ...itemEntry({ name: "Taken", weight: "1" }) };
 
   expect((await bo.post("/items", { form })).status()).toBe(404);
 
@@ -259,7 +260,7 @@ test("failed sign-ins and rejected requests put no credentials or private conten
   await bo.post(lamp, { multipart: { ...itemEntry({ name: "Bo's attempt" }), photo: bluePhoto } });
   await ada.post(lamp, { form: itemEntry({ name: "Ada's mistake", weight: "none" }) });
   await ada.post(lamp, { multipart: { ...itemEntry({ name: "Ada's mistake" }), photo: { ...bluePhoto, buffer: Buffer.from("not an image") } } });
-  await request.post("/items", { headers: { origin: app.url, cookie: "__Host-session=guess" }, form: itemEntry({ name: "Visitor's attempt" }) });
+  await request.post("/items", { ...signedOut(app), form: itemEntry({ name: "Visitor's attempt" }) });
   await ada.post(lamp, { form: itemEntry({ name: "Ada's mistake", location: "Example shed", condition: "lost" }) });
   await ada.post(`${lamp}/split`, { form: { pieces: "none", distinction: "Ada's mistake" } });
   await ada.post("/kits", { form: { ...(await openForm(ada, "/kits/new")), name: "Ada's mistake", "items[]": "guess" } });

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import type { APIRequestContext, APIResponse, Page, TestInfo } from "@playwright/test";
-import { clientOf, idOf, readPhoto, use } from "./support/agent.ts";
+import { clientOf, readPhoto, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addSpace,
@@ -10,6 +10,7 @@ import {
   fact,
   giveAccess,
   hiddenFields,
+  idOf,
   importDirectly,
   itemEntry,
   lendDirectly,
@@ -18,6 +19,7 @@ import {
   personalCode,
   recordsOf,
   redPhoto,
+  signedOut,
   signIn,
   test,
   upload,
@@ -377,15 +379,15 @@ test("only who manages an inventory can preview against it or import into it, un
   const before = [await recordsOf(dia, [club]), await recordsOf(ada, ["/"])];
 
   const file = { name: "list.csv", mimeType: "text/csv", buffer: Buffer.from(list) };
-  const signedOut = { headers: { origin: app.url, cookie: "__Host-session=guess" } };
+  const noSession = signedOut(app);
   for (const [visitor, options, fields, statuses] of [
     [cy, {}, clubs, [403, 403]],
     [bo, {}, clubs, [404, 409]],
     [ada, {}, clubs, [404, 409]],
     [bo, {}, adas, [404, 409]],
     [dia, {}, adas, [404, 409]],
-    [request, signedOut, clubs, [401, 401]],
-    [request, signedOut, adas, [401, 401]],
+    [request, noSession, clubs, [401, 401]],
+    [request, noSession, adas, [401, 401]],
   ] as const) {
     const answers = [
       await visitor.get(`/spaces/${fields.owner}/imports/new`, options),
@@ -395,7 +397,7 @@ test("only who manages an inventory can preview against it or import into it, un
     for (const answer of answers) expect(await answer.text()).not.toMatch(/Example|2900|2800/);
   }
   for (const { path, form } of [clubImport, adasImport]) {
-    for (const [visitor, options, status] of [[bo, {}, 404], [cy, {}, 404], [request, signedOut, 401]] as const) {
+    for (const [visitor, options, status] of [[bo, {}, 404], [cy, {}, 404], [request, noSession, 401]] as const) {
       for (const answer of [
         await visitor.get(path, options),
         await visitor.post(path, { ...options, form }),

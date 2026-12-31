@@ -1,4 +1,16 @@
-import { addItemDirectly, addNoteDirectly, addSpace, expect, giveAccess, openForm, recordsOf, signIn, test } from "./support/test.ts";
+import {
+  addItemDirectly,
+  addNoteDirectly,
+  addSpace,
+  expect,
+  giveAccess,
+  idOf,
+  openForm,
+  recordsOf,
+  signedOut,
+  signIn,
+  test,
+} from "./support/test.ts";
 
 test("Ada records a private lender note, corrects it and reads it again", async ({ page }) => {
   await signIn(page, "Ada");
@@ -66,12 +78,12 @@ test("neither Bo, a signed-out caller nor a contributor can change a note, and o
   const private_ = await addNoteDirectly(ada, "Example private rope");
   const shared = await addNoteDirectly(dia, "Example club rope", club);
   const before = [await recordsOf(ada, ["/notes", private_]), await recordsOf(dia, [`${club}/notes`, shared])];
-  const signedOut = { headers: { origin: app.url, cookie: "__Host-session=guess" } };
+  const noSession = signedOut(app);
   const taken = { lender: "Taken", gear: "Taken", seen: "", change: crypto.randomUUID() };
 
   for (const [person, options, statuses] of [
     [bo, {}, [404, 404]],
-    [request, signedOut, [401, 401]],
+    [request, noSession, [401, 401]],
     [cy, {}, [404, 403]],
     [dia, {}, [404, 200]],
   ] as const) {
@@ -83,11 +95,11 @@ test("neither Bo, a signed-out caller nor a contributor can change a note, and o
       }
     }
   }
-  for (const [person, options, status] of [[bo, {}, 404], [request, signedOut, 401]] as const) {
+  for (const [person, options, status] of [[bo, {}, 404], [request, noSession, 401]] as const) {
     expect((await person.get(`${club}/notes`, options)).status()).toBe(status);
   }
   for (const [person, status] of [[bo, 409], [cy, 403]] as const) {
-    const form = { ...taken, owner: club.replace("/spaces/", ""), id: crypto.randomUUID() };
+    const form = { ...taken, owner: idOf(club), id: crypto.randomUUID() };
     expect((await person.post("/notes", { form })).status()).toBe(status);
   }
 

@@ -11,6 +11,7 @@ import {
   openForm,
   progressivePhoto,
   redPhoto,
+  signedOut,
   signIn,
   test,
 } from "./support/test.ts";
@@ -146,13 +147,13 @@ test("a name of only spaces is refused before the chosen photo is lost", async (
 test("Bo and a signed-out visitor can neither open nor replace the photo of Ada's lamp", async ({ ada, bo, request, app }) => {
   const lamp = await addItemDirectly(ada, { name: "Example lamp" }, redPhoto);
   const multipart = { ...(await openForm(ada, lamp)), ...itemEntry({ name: "Taken", weight: "1" }), photo: bluePhoto };
-  const headers = { origin: app.url, cookie: "__Host-session=guess" };
+  const noSession = signedOut(app);
 
   for (const [refusal, status] of [
     [await bo.get(`${lamp}/photo`), 404],
     [await bo.post(lamp, { multipart }), 404],
-    [await request.get(`${lamp}/photo`, { headers }), 401],
-    [await request.post(lamp, { headers, multipart }), 401],
+    [await request.get(`${lamp}/photo`, noSession), 401],
+    [await request.post(lamp, { ...noSession, multipart }), 401],
   ] as const) {
     expect(refusal.status()).toBe(status);
     expect(refusal.headers()["content-type"]).toContain("text/html");

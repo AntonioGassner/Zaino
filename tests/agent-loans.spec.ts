@@ -1,4 +1,4 @@
-import { clientOf, idOf, readPhoto, refusal, use } from "./support/agent.ts";
+import { clientOf, readPhoto, refusal, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addKitDirectly,
@@ -8,6 +8,7 @@ import {
   expect,
   fact,
   giveAccess,
+  idOf,
   lendDirectly,
   personalCode,
   recordsOf,

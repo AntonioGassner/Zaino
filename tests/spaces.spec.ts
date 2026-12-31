@@ -15,6 +15,7 @@ import {
   fact,
   giveAccess,
   hiddenFields,
+  idOf,
   itemEntry,
   openAddForm,
   openForm,
@@ -22,6 +23,7 @@ import {
   personalCode,
   recordsOf,
   redPhoto,
+  signedOut,
   signIn,
   test,
 } from "./support/test.ts";
@@ -243,7 +245,7 @@ test("two club kits reuse one counted item, whose weight counts once, and take n
     await addItemDirectly(dia, { name: "Example fin" }, undefined, other),
   ];
   for (const stranger of strangers) {
-    const itemId = stranger.replace("/items/", "");
+    const itemId = idOf(stranger);
     for (const [path, opened] of [["/kits", `${club}/kits/new`], [kit, kit]] as const) {
       const form = { ...(await openForm(dia, opened)), name: "Changed", "items[]": itemId };
       const refusal = await dia.post(path, { form });
@@ -281,7 +283,7 @@ test("Dia corrects a mistaken owner between two clubs, and each inventory and ki
   }
   expect((await cy.get(fins)).status()).toBe(404);
   expect((await cy.get(`${fins}/photo`)).status()).toBe(404);
-  const itemId = fins.replace("/items/", "");
+  const itemId = idOf(fins);
   const refusedKit = await dia.post(kit, { form: { ...staleKit, name: "Example kit", "items[]": itemId } });
   expect(refusedKit.status()).toBe(409);
   expect(await refusedKit.text()).toContain("Nothing was saved, because the kit changed after you opened this page.");
@@ -307,13 +309,12 @@ test("an owner is corrected only between clubs that the person administers", asy
     await recordsOf(ada, ["/", adasPot, adasFin]),
     await recordsOf(bo, [another, bosDrill]),
   ];
-  const id = (space: string) => space.replace("/spaces/", "");
   const change = { seen: "", change: crypto.randomUUID() };
   const correct = (person: typeof dia, item: string, owner: string) => person.post(`${item}/owner`, { form: { ...change, owner } });
 
   const [adasCode, diasCode] = [await personalCode(ada), await personalCode(dia)];
   const answers = new Set<string>();
-  for (const owner of [id(another), id(contributed), id(stash), adasCode, diasCode, crypto.randomUUID()]) {
+  for (const owner of [idOf(another), idOf(contributed), idOf(stash), adasCode, diasCode, crypto.randomUUID()]) {
     const refusal = await correct(dia, rope, owner);
     expect(refusal.status()).toBe(400);
     answers.add((await refusal.text()).replace(/name="(id|change)" value="[^"]*"/g, ""));
@@ -328,7 +329,7 @@ test("an owner is corrected only between clubs that the person administers", asy
     [dia, adasFin, 403],
     [cy, rope, 403],
   ] as const) {
-    const refusal = await correct(person, item, id(club));
+    const refusal = await correct(person, item, idOf(club));
     expect(refusal.status()).toBe(status);
     expect(await refusal.text()).not.toMatch(/Ada|Example/);
   }
@@ -347,7 +348,7 @@ test("an owner correction sent twice at once answers both times with the correct
 
   const answers = await Promise.all(
     fins.flatMap((fin) => {
-      const form = { seen: "", change: crypto.randomUUID(), owner: right.replace("/spaces/", "") };
+      const form = { seen: "", change: crypto.randomUUID(), owner: idOf(right) };
       return [1, 2].map(() => dia.post(`${fin}/owner`, { form }));
     }),
   );
@@ -362,12 +363,12 @@ test("sending one owner correction twice corrects once, and an older form undoes
   const club = await addSpace(app, "association", "Example Club", dia);
   const right = await addSpace(app, "association", "Example Diving Club", dia);
   const fins = await addItemDirectly(dia, { name: "Example fin" }, undefined, club);
-  const form = { seen: "", change: crypto.randomUUID(), owner: right.replace("/spaces/", "") };
+  const form = { seen: "", change: crypto.randomUUID(), owner: idOf(right) };
   await dia.post(`${fins}/owner`, { form });
   const kit = await addKitDirectly(dia, "Example kit", [fins], right);
 
   expect((await dia.post(`${fins}/owner`, { form })).status()).toBe(200);
-  const stale = { ...form, change: crypto.randomUUID(), owner: club.replace("/spaces/", "") };
+  const stale = { ...form, change: crypto.randomUUID(), owner: idOf(club) };
   expect((await dia.post(`${fins}/owner`, { form: stale })).status()).toBe(409);
 
   expect(await (await dia.get(kit)).text()).toMatch(/<ul.*Example fin.*<\/ul>/s);
@@ -400,9 +401,9 @@ test("Bo's role in another club and a signed-out caller open nothing of the club
   await addSpace(app, "association", "Another Club", bo);
   const { club, reads, changes, taken, records } = await fillSpaces(app, dia, cy);
   const before = await recordsOf(dia, records);
-  const signedOut = { headers: { origin: app.url, cookie: "__Host-session=guess" } };
+  const noSession = signedOut(app);
 
-  for (const [person, options, status] of [[bo, {}, 404], [request, signedOut, 401]] as const) {
+  for (const [person, options, status] of [[bo, {}, 404], [request, noSession, 401]] as const) {
     for (const refusal of [
       ...(await Promise.all(reads.map((path) => person.get(path, options)))),
       ...(await Promise.all(changes.map((path) => person.post(path, { ...options, form: taken })))),
@@ -410,7 +411,7 @@ test("Bo's role in another club and a signed-out caller open nothing of the club
       expect(refusal.status(), refusal.url()).toBe(status);
       expect(await refusal.text()).not.toMatch(/Example|Dia|Cy/);
     }
-    const form = { ...taken, owner: club.replace("/spaces/", ""), id: crypto.randomUUID() };
+    const form = { ...taken, owner: idOf(club), id: crypto.randomUUID() };
     for (const path of ["/items", "/kits", "/notes"]) {
       expect((await person.post(path, { ...options, form })).status()).toBe(status === 404 ? 409 : 401);
     }
