@@ -1615,7 +1615,9 @@ function ItemForm(props: {
                 I have {item.heldCount}, the others are unknown
               </option>
             )}
-            <option value="">Unknown</option>
+            <option value="" selected={typed?.holder === ""}>
+              Unknown
+            </option>
             <option value="owner" selected={typed?.holder === "owner"}>
               {item && isPartlyHeld(item) ? "I have all of them" : "I have it"}
             </option>

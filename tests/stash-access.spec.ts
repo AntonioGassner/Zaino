@@ -1,4 +1,4 @@
-import { clientOf, use } from "./support/agent.ts";
+import { clientOf, idOf, use } from "./support/agent.ts";
 import {
   addItemDirectly,
   addNoteDirectly,
@@ -268,6 +268,102 @@ test("a permission that ended stays ended when the pieces or the giver's access 
     expect((await cy.get(`/gear/${gear.split("/")[2]}/permission`)).status(), reason).toBe(200);
     expect(await allowed(), reason).toBe(false);
   }
+});
+
+test("Dia can still record Bo's deposit of the club's rope after Bo joins the club, once and for nobody else", async ({ page, app, ada, bo, cy, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", ada);
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  await giveAccess(dia, stash, cy);
+  const rope = await addItemDirectly(ada, { name: "Example rope", condition: "good" }, undefined, club);
+  const loan = await lendDirectly(ada, rope, { person: await personalCode(bo) });
+  await permitDirectly(bo, loan, dia);
+  await giveAccess(ada, club, bo);
+  await giveAccess(ada, club, bo);
+
+  const form = await depositForm(dia, stash, "Example rope");
+  const sent = { ...(await openForm(dia, form)), pieces: "1", day: "2026-03-05" };
+  expect((await cy.get(form)).status()).toBe(404);
+  expect((await cy.post(form, { form: sent })).status()).toBe(404);
+  await signIn(page, "Dia");
+  await page.goto(form);
+  await page.getByLabel("day").fill("2026-03-05");
+  await page.getByRole("button", { name: "Record the deposit" }).click();
+  for (const [name, value] of [["Owner", "Example Club"], ["Left by", "Bo"], ["Recorded by", "Dia"], ["Last recorded holder", "Bo"]]) {
+    await expect(fact(page, name), name).toHaveText(value);
+  }
+  expect((await dia.post(form, { form: sent })).status()).toBe(404);
+
+  const [bos, dias] = [await clientOf(app, bo), await clientOf(app, dia)];
+  expect(await use(dias, "list_stored", { space: idOf(stash) })).toMatchObject([{ owner: "Example Club", count: 1, depositor: "Bo", recorder: "Dia" }]);
+  expect(await use(dias, "list_depositable")).toEqual([]);
+  for (const agent of [bos, dias]) expect(await use(agent, "list_borrowed")).toEqual([]);
+  expect(await use(bos, "read_item", { item: idOf(rope) })).toMatchObject({ holder: "Bo until stored", onHand: 0, loans: [], stored: [{ count: 1 }] });
+});
+
+test("a permission for a loan outlasts changes of roles that its giver does not need, and never comes back once they lost it", async ({ app, ada, bo, cy, dia }) => {
+  const club = await addSpace(app, "association", "Example Club", ada);
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  for (const person of [ada, cy]) await giveAccess(dia, stash, person);
+  for (const person of [bo, cy]) await giveAccess(ada, club, person, "administrator");
+  const canister = await addItemDirectly(ada, { name: "Example canister" });
+  const rope = await addItemDirectly(ada, { name: "Example rope" }, undefined, club);
+  await permitDirectly(ada, canister, dia);
+  await permitDirectly(ada, rope, dia);
+  // Cy has both, and took them from the stash.
+  const canisterLoan = await withdrawDirectly(cy, await depositDirectly(dia, stash, "Example canister"));
+  const ropeLoan = await withdrawDirectly(cy, await depositDirectly(dia, stash, "Example rope"));
+
+  const agent = await clientOf(app, dia);
+  const allowed = async () => {
+    const gear: { name: string; allowedBy: string }[] = await use(agent, "list_depositable");
+    return gear.map(({ name, allowedBy }) => `${name} by ${allowedBy}`).sort();
+  };
+  const revoke = async (person: typeof ada) =>
+    expect((await dia.post(`${stash}/access/revoke`, { form: { person: await personalCode(person) } })).status()).toBe(200);
+  const handOver = async (from: typeof ada, to: typeof ada) => {
+    const form = { ...(await openForm(from, ropeLoan)), person: await personalCode(to), name: "" };
+    expect((await from.post(`${ropeLoan}/handover`, { form })).status()).toBe(200);
+  };
+
+  // Cy as the holder, Ada as the owner of the canister and as an administrator of the club.
+  await permitDirectly(cy, canisterLoan, dia);
+  await permitDirectly(ada, canisterLoan, dia);
+  await permitDirectly(ada, ropeLoan, dia);
+  const [cysCanister, adasCanister, adasRope] = ["Example canister by Cy", "Example canister by Ada", "Example rope by Ada"];
+  await giveAccess(dia, stash, cy);
+  expect(await allowed(), "the holder's role saved again").toEqual([adasCanister, cysCanister, adasRope]);
+  await giveAccess(dia, stash, ada, "administrator");
+  await giveAccess(dia, stash, ada);
+  expect(await allowed(), "another role of the owner in the stash").toEqual([adasCanister, cysCanister, adasRope]);
+  await revoke(ada);
+  expect(await allowed(), "no role of the owner in the stash").toEqual([adasCanister, cysCanister, adasRope]);
+
+  await permitDirectly(bo, ropeLoan, dia);
+  const form = await depositForm(dia, stash, "Allowed by Bo");
+  const sent = { ...(await openForm(dia, form)), pieces: "1", day: "2026-03-05" };
+  await giveAccess(ada, club, bo);
+  expect(await allowed(), "a manager without the rope demoted").toEqual([adasCanister, cysCanister, adasRope]);
+  await giveAccess(ada, club, bo, "administrator");
+  expect(await allowed(), "and promoted").toEqual([adasCanister, cysCanister, adasRope]);
+  expect((await dia.post(form, { form: sent })).status()).toBe(404);
+
+  await revoke(cy);
+  expect(await allowed(), "the holder without a role in the stash").toEqual([adasCanister, adasRope]);
+  await permitDirectly(cy, ropeLoan, dia); // As an administrator of the club, although Cy lost access to the stash.
+  expect(await allowed()).toEqual([adasCanister, adasRope, "Example rope by Cy"]);
+  await giveAccess(ada, club, cy);
+  expect(await allowed(), "that administrator demoted").toEqual([adasCanister, adasRope]);
+  await giveAccess(ada, club, cy, "administrator");
+  await giveAccess(dia, stash, cy);
+  expect(await allowed(), "and promoted, with a role in the stash again").toEqual([adasCanister, adasRope]);
+
+  await handOver(cy, bo);
+  expect(await allowed(), "another holder").toEqual([adasCanister]);
+  await handOver(bo, cy);
+  await giveAccess(dia, stash, ada);
+  expect(await allowed(), "the first holder again").toEqual([adasCanister]);
+  await depositDirectly(dia, stash, "Example canister");
+  expect(await allowed()).toEqual([]);
 });
 
 test("a club's administrators and members deposit its gear, Fay's loan included, and a correction moves only the owner", async ({ app, ada, bo, cy, dia }) => {

@@ -1,3 +1,4 @@
+import { lostSpace } from "./authorities";
 import {
   awayPieces,
   endPermissions,
@@ -33,14 +34,6 @@ export interface BorrowedGear
 
 /** Someone who takes gear. Only one of these is known: who they are here, or the name of someone without an account. */
 type Recipient = { id: string; name: null } | { id: null; name: string };
-
-/** `BorrowedGear.lostSpace` for a row of `loans` joined to its row of `items`. */
-export const lostSpace = `(SELECT name FROM former_access JOIN spaces ON spaces.id = space_id
-  WHERE person_id = loans.holder_id
-    AND space_id IN (items.owner_id,
-      (SELECT stash_id FROM withdrawals JOIN deposits ON deposits.id = deposit_id WHERE withdrawals.id = loans.id))
-    AND NOT EXISTS (SELECT 1 FROM access WHERE access.space_id = spaces.id AND access.person_id = loans.holder_id)
-    AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = loans.holder_id AND access.space_id = items.owner_id AND role <> 'contributor'))`;
 
 const borrowedGear = `SELECT loans.id, loans.count, lent_at AS lentAt, loans.last_change AS lastChange, coalesce(gear, items.name) AS name,
     weight_grams AS weightGrams, distinction, condition, ${supplyColumns}, photo_key AS photoKey, owner_id AS ownerId,

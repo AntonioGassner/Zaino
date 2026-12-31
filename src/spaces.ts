@@ -1,3 +1,4 @@
+import { endLostPermissions } from "./authorities";
 import type { Person } from "./sessions";
 
 /** Someone's private inventory, an association with its inventory, or a stash, as one person may use it. */
@@ -123,30 +124,17 @@ function endRequests(db: D1Database, space: Space, personId: string) {
     .bind(space.id, personId);
 }
 
-/** Whether the person ?2 does not administer the space ?1. */
-const isNoAdministrator = "NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')";
-
-/**
- * Ends what someone who does not administer the space has let others deposit of its gear, or of what they took from it, so
- * that it does not come back with their access. Runs after a change of their access.
- */
-function endPermissions(db: D1Database, space: Space, personId: string) {
-  return db
-    .prepare(
-      `DELETE FROM deposit_permissions
-       WHERE giver_id = ?2 AND ${isNoAdministrator}
-         AND (item_id IN (SELECT id FROM items WHERE owner_id = ?1)
-           OR loan_id IN (SELECT withdrawals.id FROM withdrawals JOIN deposits ON deposits.id = deposit_id WHERE stash_id = ?1))`,
-    )
-    .bind(space.id, personId);
-}
-
 /**
  * Ends the imports into the space of someone who does not administer it, so that they do not come back with their access.
  * Runs after a change of their access.
  */
 function endImports(db: D1Database, space: Space, personId: string) {
-  return db.prepare(`DELETE FROM imports WHERE person_id = ?2 AND space_id = ?1 AND ${isNoAdministrator}`).bind(space.id, personId);
+  return db
+    .prepare(
+      `DELETE FROM imports WHERE person_id = ?2 AND space_id = ?1
+         AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')`,
+    )
+    .bind(space.id, personId);
 }
 
 /** Provisional: who may appoint a new administrator once the last one is gone is still open. */
@@ -167,7 +155,7 @@ export async function grantAccess(db: D1Database, space: Space, { id, role }: Om
       )
       .bind(space.id, role, id),
     endRequests(db, space, id),
-    endPermissions(db, space, id),
+    endLostPermissions(db, id),
     endImports(db, space, id),
   ]);
   return granted.meta.changes > 0;
@@ -185,7 +173,7 @@ export async function revokeAccess(db: D1Database, space: Space, personId: strin
       .bind(space.id, personId),
     db.prepare(`DELETE FROM ${revocable}`).bind(space.id, personId),
     endRequests(db, space, personId),
-    endPermissions(db, space, personId),
+    endLostPermissions(db, personId),
     endImports(db, space, personId),
     db
       .prepare(

@@ -30,7 +30,7 @@ async function openStorage(persistTo = ".wrangler/state") {
   return { ...env, [Symbol.asyncDispose]: dispose };
 }
 
-/** The tables that belong in a backup, and the migrations that made them. */
+/** The tables that belong in a backup with the columns of each, and the migrations that made them. */
 async function readSchema(db: D1Database) {
   const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all<{ name: string }>();
   const names = results.map(({ name }) => name);
@@ -38,19 +38,32 @@ async function readSchema(db: D1Database) {
     throw new Refusal("There is no Zaino database here. Check --persist-to, or create the database with npm run db:init.");
   }
   const migrations = await db.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{ name: string }>();
+  const tables = names.filter((name) => !["d1_migrations", ...leftOut].includes(name) && !/^(sqlite|_cf)_/.test(name));
+  const columns = await db.batch<{ name: string }>(tables.map((table) => db.prepare(`PRAGMA table_info(${table})`)));
   return {
-    tables: names.filter((name) => !["d1_migrations", ...leftOut].includes(name) && !/^(sqlite|_cf)_/.test(name)),
+    tables: new Map(tables.map((table, index) => [table, columns[index].results.map(({ name }) => name)])),
     migrations: migrations.results.map(({ name }) => name),
   };
+}
+
+/** Whether the backup has these tables and no others, and every row has all the columns of its table and no others. */
+function fits(records: Records, tables: Map<string, string[]>) {
+  const hasExactly = (found: object, names: string[]) =>
+    Object.keys(found).length === names.length && names.every((name) => Object.hasOwn(found, name));
+  return (
+    hasExactly(records.tables, [...tables.keys()]) &&
+    [...tables].every(([table, columns]) => records.tables[table].every((row) => hasExactly(row, columns)))
+  );
 }
 
 const photosOf = ({ tables }: Records) => tables.items.filter(({ photo_key }) => photo_key !== null);
 
 async function* readBackup({ DB: db, PHOTOS: photos }: { DB: D1Database; PHOTOS: R2Bucket }) {
-  const { tables, migrations } = await readSchema(db);
+  const schema = await readSchema(db);
+  const tables = [...schema.tables.keys()];
   // One transaction, so that the records fit together while people use the app.
   const contents = await db.batch<Record<string, unknown>>(tables.map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`)));
-  const records: Records = { migrations, tables: Object.fromEntries(tables.map((table, index) => [table, contents[index].results])) };
+  const records: Records = { migrations: schema.migrations, tables: Object.fromEntries(tables.map((table, index) => [table, contents[index].results])) };
   yield Buffer.from(JSON.stringify(records));
   for (const { id, photo_key } of photosOf(records)) {
     const photo = await photos.get(String(photo_key));
@@ -75,7 +88,12 @@ async function restore(backup: string, unlockKey: KeyObject, persistTo?: string)
       `Nothing was restored, because the backup has another version of the database, up to ${records.migrations.at(-1)}. Restore it with the version of Zaino that saved it.`,
     );
   }
-  const found = await db.batch(tables.map((table) => db.prepare(`SELECT 1 FROM ${table} LIMIT 1`)));
+  if (!fits(records, tables)) {
+    throw new Refusal(
+      "Nothing was restored, because the backup does not have exactly the tables and columns that Zaino restores. Use another backup.",
+    );
+  }
+  const found = await db.batch([...tables.keys()].map((table) => db.prepare(`SELECT 1 FROM ${table} LIMIT 1`)));
   if (found.some(({ results }) => results.length > 0)) {
     throw new Refusal("Nothing was restored, because this copy already has records. Restore into a new, empty one.");
   }
@@ -89,7 +107,7 @@ async function restore(backup: string, unlockKey: KeyObject, persistTo?: string)
       stored.push(key);
       await photos.put(key, photo);
     }
-    await db.batch([db.prepare("PRAGMA defer_foreign_keys = on"), ...insertions(db, records)]);
+    await db.batch([db.prepare("PRAGMA defer_foreign_keys = on"), ...insertions(db, records, tables)]);
   } catch (error) {
     // The connection can fail after the database has added the records, which then need their photos.
     const inUse = db.prepare("SELECT 1 FROM items WHERE photo_key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(stored));
@@ -101,18 +119,19 @@ async function restore(backup: string, unlockKey: KeyObject, persistTo?: string)
 /** The database takes texts of up to 2 MB, so each statement adds only some of the rows. */
 const rowsAtOnce = 100;
 
-function insertions(db: D1Database, { tables }: Records) {
-  return Object.entries(tables).flatMap(([table, rows]) =>
-    Array.from({ length: Math.ceil(rows.length / rowsAtOnce) }, (_, index) => {
-      const columns = Object.keys(rows[0]);
-      return db
+/** The names in the statements are those of this database, and never those in the backup. */
+function insertions(db: D1Database, records: Records, tables: Map<string, string[]>) {
+  return [...tables].flatMap(([table, columns]) => {
+    const rows = records.tables[table];
+    return Array.from({ length: Math.ceil(rows.length / rowsAtOnce) }, (_, index) =>
+      db
         .prepare(
           `INSERT INTO ${table} (${columns.join(", ")})
            SELECT ${columns.map((column) => `value ->> '${column}'`).join(", ")} FROM json_each(?) ORDER BY key`,
         )
-        .bind(JSON.stringify(rows.slice(index * rowsAtOnce, (index + 1) * rowsAtOnce)));
-    }),
-  );
+        .bind(JSON.stringify(rows.slice(index * rowsAtOnce, (index + 1) * rowsAtOnce))),
+    );
+  });
 }
 
 function readKey(path: string, kind: "save" | "unlock") {

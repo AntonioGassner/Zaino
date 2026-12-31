@@ -1,3 +1,4 @@
+import { authorities, openPermissions } from "./authorities";
 import type { Env } from "./env";
 import {
   awayPieces,
@@ -11,7 +12,6 @@ import {
   type State,
   type Supply,
 } from "./inventory";
-import { lostSpace } from "./loans";
 import type { Person } from "./sessions";
 import { nobodyHasCode, type Space } from "./spaces";
 
@@ -125,32 +125,6 @@ export interface DepositableGear extends Gear {
   /** Not 0 when the person can let someone else record it instead. */
   canPermit: number;
 }
-
-/** Person ?1 and whoever lets them record deposits. Without this limit, each query would read the gear of everyone. */
-const involved = "(SELECT ?1 UNION SELECT giver_id FROM deposit_permissions WHERE recorder_id = ?1)";
-
-/**
- * Who of those involved may record the deposit of which gear without anyone's permission. That is everyone with access to
- * the inventory for its pieces on hand, and the holder or whoever manages the inventory for lent pieces. The first leave the
- * pieces themselves, and lent pieces are left by their holder.
- */
-const authorities = `WITH authorities AS (
-  SELECT access.person_id AS person_id, role <> 'contributor' AS can_permit, items.id AS id, items.id AS item_id, NULL AS loan_id,
-    items.count - ${awayPieces} AS count, items.last_change AS last_change, access.person_id AS depositor_id, NULL AS depositor_name
-  FROM access JOIN items ON items.owner_id = access.space_id
-  WHERE access.person_id IN ${involved}
-  UNION ALL
-  SELECT party.id, 1, loans.id, item_id, loans.id, loans.count, loans.last_change, loans.holder_id, holder_name
-  FROM loans JOIN items ON items.id = item_id
-  JOIN people AS party ON (party.id = loans.holder_id AND ${lostSpace} IS NULL)
-    OR EXISTS (SELECT 1 FROM access WHERE person_id = party.id AND space_id = items.owner_id AND role <> 'contributor')
-  WHERE returned_at IS NULL AND party.id IN ${involved}
-)`;
-
-/** A permission counts only while whoever gave it may still record the deposit themselves. */
-const openPermissions = `deposit_permissions AS permissions JOIN authorities
-  ON person_id = giver_id AND can_permit AND authorities.item_id = permissions.item_id AND authorities.loan_id IS permissions.loan_id
-    AND (permissions.loan_id IS NULL OR last_change = loan_change)`;
 
 /** CROSS JOIN only fixes the order, because SQLite would otherwise look for these few chances in all items. */
 const depositableGear = `${authorities},

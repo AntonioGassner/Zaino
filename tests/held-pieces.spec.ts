@@ -66,6 +66,33 @@ test("changing the name or weight keeps which slings Ada has, and only she can c
   expect(await use(agent, "update_item", { item, version: unknown.version, heldByOwner: true })).toMatchObject({ holder: "Ada", heldCount: 4 });
 });
 
+test("a refused edit keeps Unknown as the holder that Ada chose, and saving it then leaves no sling with her", async ({ page, app, ada, dia }) => {
+  const { slings } = await retrievedSlings(app, { ada, dia });
+  const agent = await clientOf(app, ada);
+  const read = () => use(agent, "read_item", { item: idOf(slings) });
+  const before = await read();
+  expect(before).toMatchObject({ holder: "Ada: 1, Unknown: 3", heldCount: 1, onHand: 4, usable: 1 });
+  await signIn(page, "Ada");
+  await page.goto(slings);
+  const [who, grams] = [page.getByLabel("Who has it"), page.getByLabel("Grams left in one piece").last()];
+  await expect(who.getByRole("option", { selected: true })).toHaveText("I have 1, the others are unknown");
+  await who.selectOption("Unknown");
+  await grams.fill("100");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Say whether the supply is full or partly used.");
+  await expect(who.getByRole("option", { selected: true })).toHaveText("Unknown");
+  await expect(grams).toHaveValue("100");
+  expect(await read()).toEqual(before);
+
+  await grams.fill("");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.goto(slings);
+  await expect(holder(page)).toHaveText("Unknown");
+  await expect(fact(page, "Availability")).toHaveText("Unknown");
+  expect(await read()).toMatchObject({ holder: null, heldCount: 0, onHand: 4, usable: 0 });
+});
+
 test("lending or storing takes the sling that Ada has first, and she has it again when it comes back", async ({ page, app, ada, bo, cy, dia }) => {
   const { stash, slings } = await retrievedSlings(app, { ada, dia });
   const agent = await clientOf(app, ada);

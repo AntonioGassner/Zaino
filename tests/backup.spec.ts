@@ -2,6 +2,7 @@ import type { APIRequestContext, PlaywrightWorkerArgs } from "@playwright/test";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { createKeys, open, seal } from "../scripts/sealed-file.ts";
 import { agentKey, clientOf, idOf, openClient, openRequests, readPhoto, recordCalls, refusal, use } from "./support/agent.ts";
 import { alter, initialize, makeKeys, runScript, startApp, startScript, storedPhotos, temporaryState, type App } from "./support/app.ts";
@@ -501,6 +502,77 @@ test("a damaged backup or the wrong key leaves an empty copy empty, and nothing 
   expect(refused.output).not.toMatch(privateContent);
   expect(await seen()).toEqual(before);
   expect(readFileSync(files.backup).equals(original)).toBe(true);
+});
+
+/** The records of a backup as its first part holds them. */
+interface Contents {
+  tables: Record<string, Record<string, unknown>[]>;
+}
+
+const secret = "Example secret";
+
+/** What makes a backup of the same version one that Zaino never saves. Each group is tried in a copy of its own. */
+const misfits: Record<string, (tables: Contents["tables"]) => void>[] = [
+  {
+    "an extra empty table": (tables) => (tables.wishes = []),
+    "no table": (tables) => delete tables.lender_notes,
+    "another name for a table": (tables) => {
+      tables[secret] = tables.kits;
+      delete tables.kits;
+    },
+  },
+  {
+    "sign-ins": (tables) => (tables.sessions = [{ token_hash: secret, person_id: tables.people[0].id, expires_at: 9_999_999_999 }]),
+    "agents": (tables) =>
+      (tables.agents = [{ id: secret, person_id: tables.people[0].id, name: secret, key_hash: secret, expires_at: 9_999_999_999 }]),
+    "requests of agents": (tables) => (tables.agent_requests = []),
+    "open imports": (tables) => (tables.imports = []),
+  },
+  {
+    "no column with a default in a later row": (tables) => delete tables.items.at(-1)!.last_change,
+    "an extra column in a later row": (tables) => (tables.items.at(-1)![secret] = secret),
+    "no column that can be empty in any row": (tables) => tables.items.forEach((item) => delete item.location),
+    "another name for a column": (tables) =>
+      tables.people.forEach((person) => {
+        person["name) SELECT 1 --"] = person.name;
+        delete person.name;
+      }),
+  },
+];
+
+test("a backup with other tables or columns leaves an empty copy empty, which then takes an ordinary one", async ({ recovery, provider, playwright }) => {
+  const { files, source, empty, views, credentials } = recovery;
+  const [records, ...photos] = open(files.backup, createPrivateKey(readFileSync(files.unlockKey)));
+  const saveKey = createPublicKey(readFileSync(files.saveKey));
+  using copies = new DisposableStack();
+  const states = await Promise.all(
+    misfits.map(async (group) => {
+      const copy = copies.use(copyOf(empty));
+      for (const [misfit, change] of Object.entries(group)) {
+        const contents: Contents = JSON.parse(String(records));
+        change(contents.tables);
+        const backup = join(files.directory, `${misfit}.backup`);
+        await seal(backup, saveKey, Readable.from([Buffer.from(JSON.stringify(contents)), ...photos]));
+        const refused = await startScript("backup:restore", copy.path, files.unlockKey, backup);
+        expect.soft(refused.status, misfit).toBe(1);
+        expect.soft(refused.output, misfit).toContain("Nothing was restored, because the backup does not have exactly the tables and columns");
+        expect.soft(refused.output, misfit).not.toMatch(privateContent);
+      }
+      // Only a copy without records takes a backup, and each restore stores its own photos. So the refused ones left nothing.
+      const restored = await startScript("backup:restore", copy.path, files.unlockKey, files.backup);
+      expect.soft(restored.status, restored.output).toBe(0);
+      expect.soft(storedPhotos({ state: copy.path })).toBe(storedPhotos({ state: source }));
+      return copy.path;
+    }),
+  );
+
+  await using app = await startApp(states[1], provider);
+  const requests = await playwright.request.newContext({ baseURL: app.url, extraHTTPHeaders: { origin: app.url } });
+  expect((await requests.get("/kits", { headers: { cookie: `__Host-session=${credentials.session}` } })).status()).toBe(401);
+  await expect(openClient(app, credentials.key)).rejects.toThrow();
+  await signInDirectly(requests, "Ada");
+  expect(await viewsOf(app, requests)).toEqual(views.ada);
+  await requests.dispose();
 });
 
 test("a restore that fails halfway leaves nothing behind, and takes no photos from another one", async ({ recovery }) => {
