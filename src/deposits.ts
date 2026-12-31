@@ -1,4 +1,4 @@
-import { authorities, openPermissions } from "./authorities";
+import { authorities, managesOwner, openPermissions } from "./authorities";
 import type { Env } from "./env";
 import {
   awayPieces,
@@ -56,13 +56,11 @@ export interface StoredGear extends Gear {
 
 /** Whether person ?1 has a role in the stash of a row of `deposits`. */
 const inStash = "EXISTS (SELECT 1 FROM access WHERE person_id = ?1 AND space_id = stash_id)";
-/** Whether person ?1 manages the inventory of a row of `items`. */
-const managesOwner = "EXISTS (SELECT 1 FROM access WHERE person_id = ?1 AND space_id = items.owner_id AND role <> 'contributor')";
 /**
  * Whether person ?1 can take the gear of a row of `deposits` joined to its row of `items`. Provisional: a role in the stash is
  * not enough for supplies, because it is not decided when people may use the consumables of others.
  */
-const canTake = `(${managesOwner} OR (${inStash} AND (fill IS NULL
+const canTake = `(${managesOwner("?1")} OR (${inStash} AND (fill IS NULL
   OR EXISTS (SELECT 1 FROM supply_permissions WHERE deposit_id = deposits.id AND taker_id = ?1))))`;
 
 const storedGear = `SELECT deposits.id, deposits.count, stash_id AS stashId, stash.name AS stash, ${gearColumns},

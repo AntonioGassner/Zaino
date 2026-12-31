@@ -55,7 +55,7 @@ export function pathOf({ id, kind }: Space) {
   return kind === "personal" ? "" : `/spaces/${id}`;
 }
 
-/** Whether the person may change everything in the space. Contributors can only help with checks and conditions. */
+/** Whether the person may change everything in the space, which contributors may not. Queries use `managesOwner`. */
 export function canManage({ role }: Space) {
   return role !== "contributor";
 }
