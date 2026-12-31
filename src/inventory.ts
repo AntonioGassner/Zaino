@@ -97,7 +97,7 @@ export interface Item extends ItemDetails {
   ownerKind: Exclude<Space["kind"], "stash">;
   /** How many of the pieces on hand their owner has. The holder of the others is unknown. Always 0 for an association's. */
   heldCount: number;
-  /** The name of whoever has these pieces. null when there are none. */
+  /** The name of whoever has these pieces, or would have the next one while none are on hand. null when that is unknown. */
   holder: string | null;
   /** The outstanding loans, the oldest first. */
   loans: Loan[];
@@ -124,8 +124,20 @@ export const highestCount = 9_999;
 export const heaviestGrams = 9_999_999;
 const largestPhotoBytes = 10_000_000;
 
+/** How many pieces of a row of `items` are lent or in a stash. */
+export const awayPieces = `((SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)
+  + (SELECT coalesce(sum(deposits.count), 0) FROM deposits WHERE item_id = items.id))`;
+
+/**
+ * Whether the owner of a row of `items` is known to have whatever is on hand. While nothing is, this depends on whether they
+ * had all the pieces that are away now.
+ */
+const hasAllOnHand = `(held_count = items.count - ${awayPieces} AND (held_count > 0 OR ${awayPieces} =
+  (SELECT coalesce(sum(loans.held_count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)
+  + (SELECT coalesce(sum(deposits.held_count), 0) FROM deposits WHERE item_id = items.id)))`;
+
 const itemColumns = `id, name, count, weight_grams AS weightGrams, distinction, condition, location, ${supplyColumns},
-  held_count AS heldCount, (SELECT name FROM people WHERE id = owner_id AND held_count > 0) AS holder,
+  held_count AS heldCount, (SELECT name FROM people WHERE id = owner_id AND (held_count > 0 OR ${hasAllOnHand})) AS holder,
   (SELECT kind FROM spaces WHERE id = owner_id) AS ownerKind, last_checked_at AS lastCheckedAt, last_change AS lastChange,
   photo_key AS photoKey,
   (SELECT json_group_array(json_object('id', loans.id, 'count', loans.count, 'holderId', holder_id,
@@ -151,15 +163,11 @@ function readRow<Row extends ItemRow>(row: Row) {
   return { ...row, ...lists };
 }
 
-/** How many pieces of a row of `items` are lent or in a stash. */
-export const awayPieces = `((SELECT coalesce(sum(loans.count), 0) FROM loans WHERE item_id = items.id AND returned_at IS NULL)
-  + (SELECT coalesce(sum(deposits.count), 0) FROM deposits WHERE item_id = items.id))`;
-
 /**
  * The held_count of a row of `items` when its count becomes `newCount` and nobody says who has the pieces. An owner who has
  * all of those on hand still has all, and otherwise the pieces whose holder is unknown go first.
  */
-export const keptPieces = (newCount: string) => `CASE WHEN held_count > 0 AND held_count = items.count - ${awayPieces}
+export const keptPieces = (newCount: string) => `CASE WHEN ${hasAllOnHand}
   THEN ${newCount} - ${awayPieces} ELSE min(held_count, ${newCount} - ${awayPieces}) END`;
 
 /** Ends the permissions to deposit more of an item's pieces than are on hand now, so that they do not come back with the pieces. */

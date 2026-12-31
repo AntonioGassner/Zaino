@@ -199,10 +199,10 @@ test("splitting slings changes neither how many Ada has nor how many are unknown
   expect(await parts()).toEqual({ items: 4, all: 6, held: 1, unknown: 4 });
 });
 
-test("a lower count never leaves Ada with more slings than are on hand, on the phone, for the agent or by an import", async ({ page, app, ada, dia }) => {
-  const agent = await clientOf(app, ada);
+/** The ways in which Ada can change the count of an item and say nothing about who has it. */
+async function waysToCount(page: Page, ada: APIRequestContext, agent: Awaited<ReturnType<typeof clientOf>>) {
   await signIn(page, "Ada");
-  const lower: Record<string, (item: string, count: number) => Promise<void>> = {
+  const ways: Record<string, (item: string, count: number) => Promise<void>> = {
     phone: async (item, count) => {
       await page.goto(item);
       await page.getByLabel("How many identical").fill(count.toString());
@@ -220,7 +220,37 @@ test("a lower count never leaves Ada with more slings than are on hand, on the p
       expect((await ada.post(new URL(preview.url()).pathname, { form })).status()).toBe(200);
     },
   };
-  for (const [way, lowerTo] of Object.entries(lower)) {
+  return Object.entries(ways);
+}
+
+test("a higher count while every stove is away keeps whether Ada had them, on the phone, for the agent and by an import", async ({ page, app, ada, bo, dia }) => {
+  const agent = await clientOf(app, ada);
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  await giveAccess(dia, stash, bo);
+  for (const [way, raiseTo] of await waysToCount(page, ada, agent)) {
+    const entry = { condition: "good", location: "Example shed" };
+    const known = await addItemDirectly(ada, { ...entry, name: `Example ${way} stove`, holder: "owner" });
+    const unknown = await addItemDirectly(ada, { ...entry, name: `Example ${way} pot` });
+    const loan = await lendDirectly(ada, known, { name: "Fay" });
+    await lendDirectly(ada, unknown, { name: "Fay" });
+    await raiseTo(known, 2);
+    await raiseTo(unknown, 2);
+    const raised = await use(agent, "read_item", { item: idOf(known) });
+    expect(raised, way).toMatchObject({ holder: "Ada: 1, Fay: 1", heldCount: 1, usable: 1, availability: "Available" });
+    expect(await use(agent, "read_item", { item: idOf(unknown) }), way).toMatchObject({ holder: "Unknown: 1, Fay: 1", heldCount: 0 });
+    await use(agent, "return_loan", { loan: idOf(loan), version: raised.loans[0].version });
+
+    // Bo borrows both and leaves them in the stash.
+    await lendDirectly(ada, known, { person: await personalCode(bo) }, "2");
+    await depositDirectly(bo, stash, `Example ${way} stove`, "2");
+    await raiseTo(known, 3);
+    expect(await use(agent, "read_item", { item: idOf(known) }), way).toMatchObject({ holder: "Ada: 1, Bo until stored: 2", heldCount: 1 });
+  }
+});
+
+test("a lower count never leaves Ada with more slings than are on hand, on the phone, for the agent or by an import", async ({ page, app, ada, dia }) => {
+  const agent = await clientOf(app, ada);
+  for (const [way, lowerTo] of await waysToCount(page, ada, agent)) {
     const { slings } = await retrievedSlings(app, { ada, dia }, { count: "6", held: "3" });
     const item = idOf(slings);
     const { version } = await use(agent, "read_item", { item });

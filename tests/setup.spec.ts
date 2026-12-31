@@ -1,7 +1,7 @@
 import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alter, initialize, startApp, temporaryState } from "./support/app.ts";
-import { addItemDirectly, expect, hiddenFields, redPhoto, signInDirectly, testWithoutApp as test } from "./support/test.ts";
+import { addItemDirectly, expect, hiddenFields, itemEntry, redPhoto, signInDirectly, testWithoutApp as test } from "./support/test.ts";
 
 test("Ada reopens the same inventory after the app restarts", async ({ provider, playwright }) => {
   using state = temporaryState();
@@ -75,7 +75,7 @@ test("npm run db:init keeps the records from before associations existed", async
 
 test("npm run db:init keeps who has how many pieces, and loans from before that end as they would have", async ({ provider, playwright }) => {
   using state = temporaryState();
-  initializeOlder(state.path, /0013/);
+  initializeOlder(state.path, /001[3-9]|00[2-9]\d/);
   alter(
     { state: state.path },
     "d1/miniflare-D1DatabaseObject",
@@ -87,13 +87,17 @@ test("npm run db:init keeps who has how many pieces, and loans from before that 
        ('unknown', 'ada', 'Example peg', 5, 'good', NULL, 'Example shed', ''),
        ('away', 'ada', 'Example stove', 1, 'good', NULL, 'Example shed', ''),
        ('stored', 'ada', 'Example rope', 2, 'good', 'ada', 'Example shed', ''),
+       ('lent', 'ada', 'Example lamp', 2, 'good', 'ada', 'Example shed', ''),
+       ('left', 'ada', 'Example tarp', 1, 'good', 'ada', 'Example shed', ''),
        ('clubs', 'club', 'Example drill', 2, 'good', NULL, 'Example shed', '');
      INSERT INTO loans (id, item_id, count, holder_name)
-     VALUES ('known-loan', 'known', 1, 'Fay'), ('unknown-loan', 'unknown', 1, 'Fay'), ('away-loan', 'away', 1, 'Fay'), ('clubs-loan', 'clubs', 2, 'Fay');
+     VALUES ('known-loan', 'known', 1, 'Fay'), ('unknown-loan', 'unknown', 1, 'Fay'), ('away-loan', 'away', 1, 'Fay'), ('lent-loan', 'lent', 2, 'Fay'), ('clubs-loan', 'clubs', 2, 'Fay');
      INSERT INTO deposits (id, item_id, stash_id, count, depositor_id, recorder_id, deposited_on, last_holder_id)
      VALUES ('known-deposit', 'known', 'stash', 1, 'ada', 'ada', '2026-03-05', 'ada'),
        ('unknown-deposit', 'unknown', 'stash', 1, 'ada', 'ada', '2026-03-05', NULL),
-       ('stored-deposit', 'stored', 'stash', 2, 'ada', 'ada', '2026-03-05', 'ada');`,
+       ('stored-deposit', 'stored', 'stash', 2, 'ada', 'ada', '2026-03-05', 'ada'),
+       ('left-deposit', 'left', 'stash', 1, 'ada', 'ada', '2026-03-05', NULL);
+     UPDATE deposits SET last_holder_name = 'Fay' WHERE id = 'left-deposit';`,
   );
 
   initialize(state.path);
@@ -111,13 +115,22 @@ test("npm run db:init keeps who has how many pieces, and loans from before that 
   expect(await shown("stored")).toEqual(["Ada until stored", "2, 0 on hand and 2 stored"]);
   expect(await shown("clubs")).toEqual(["Fay", "2, 0 on hand and 2 lent"]);
 
-  for (const item of ["known", "unknown", "away", "clubs"]) {
+  // While all pieces are away, only the loan or the deposit still tells that Ada had them.
+  for (const [item, name, count] of [["lent", "Example lamp", "3"], ["left", "Example tarp", "2"]]) {
+    const form = { ...hiddenFields(await (await ada.get(`/items/${item}`)).text()), ...itemEntry({ name, count, holder: "kept" }) };
+    expect((await ada.post(`/items/${item}`, { form })).status()).toBe(200);
+  }
+  expect(await shown("lent")).toEqual(["Ada: 1, Fay: 2", "3, 1 on hand and 2 lent"]);
+  expect(await shown("left")).toEqual(["Ada: 1, Fay until stored: 1", "2, 1 on hand and 1 stored"]);
+
+  for (const item of ["known", "unknown", "away", "lent", "clubs"]) {
     const returned = await ada.post(`/items/${item}/loans/${item}-loan/return`, { form: { seen: "", change: crypto.randomUUID() } });
     expect(returned.status()).toBe(200);
   }
   expect(await shown("known")).toEqual(["Ada: 4, Ada until stored: 1", "5, 4 on hand and 1 stored"]);
   expect(await shown("unknown")).toEqual(["Unknown", "5, 4 on hand and 1 stored"]);
   expect(await shown("away")).toEqual(["Ada", "1"]);
+  expect(await shown("lent")).toEqual(["Ada", "3"]);
   expect(await shown("clubs")).toEqual(["Unknown", "2"]);
   await ada.dispose();
 });
