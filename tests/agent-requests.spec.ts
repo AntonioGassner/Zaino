@@ -145,7 +145,7 @@ test("a request that no longer fits the records changes nothing when it is confi
   const [grant] = await openRequests(dia);
   await giveAccess(dia, club, cy, "administrator");
   await cy.post(`${club}/access`, { form: { person: diasCode, role: "contributor" } });
-  expect(await confirm(grant)).toContain("Only an administrator can do this.");
+  expect(await confirm(grant)).toContain("This request is no longer open.");
   expect(await openRequests(dia)).toEqual([]);
   await giveAccess(cy, club, dia, "administrator");
   expect(await openRequests(dia)).toEqual([]);
@@ -175,6 +175,39 @@ test("a request about someone's access ends when that access changes, and does n
   expect(await openRequests(dia)).toEqual(unrelated);
   expect((await cy.get(club)).status()).toBe(200);
 });
+
+for (const loss of ["demoted", "revoked"] as const) {
+  test(`requests of Dia's agent end for good when she is ${loss}, also if she never opens the page meanwhile`, async ({ app, ada, bo, dia }) => {
+    const [club, right] = [await addSpace(app, "association", "Example Club", dia), await addSpace(app, "association", "Example Diving Club", dia)];
+    await giveAccess(dia, club, bo, "administrator");
+    const fin = await addItemDirectly(dia, { name: "Example fin" }, undefined, club);
+    const mask = await addItemDirectly(dia, { name: "Example mask" }, undefined, right);
+    const agent = await clientOf(app, dia);
+    const [adas, bos, dias] = [await personalCode(ada), await personalCode(bo), await personalCode(dia)];
+    await use(agent, "grant_access", { space: idOf(right), person: adas, role: "contributor" });
+    const unrelated = await openRequests(dia);
+    await use(agent, "grant_access", { space: idOf(club), person: adas, role: "administrator" });
+    await use(agent, "revoke_access", { space: idOf(club), person: bos });
+    await use(agent, "correct_owner", { item: idOf(fin), version: "", owner: idOf(right) });
+    await use(agent, "correct_owner", { item: idOf(mask), version: "", owner: idOf(club) });
+    const asked = await openRequests(dia);
+    expect(asked).toHaveLength(5);
+
+    if (loss === "demoted") await giveAccess(bo, club, dia);
+    else expect((await bo.post(`${club}/access/revoke`, { form: { person: dias } })).status()).toBe(200);
+    await giveAccess(bo, club, dia, "administrator");
+    for (const path of asked.filter((path) => !unrelated.includes(path))) {
+      const late = await dia.post(`${path}/confirm`);
+      expect(late.status()).toBe(409);
+      expect(await late.text()).toContain("This request is no longer open.");
+    }
+    expect(await openRequests(dia)).toEqual(unrelated);
+    expect((await ada.get(club)).status()).toBe(404);
+    expect((await bo.get(`${club}/access`)).status()).toBe(200);
+    expect((await use(agent, "read_item", { item: idOf(fin) })).owner).toBe("Example Club");
+    expect((await use(agent, "read_item", { item: idOf(mask) })).owner).toBe("Example Diving Club");
+  });
+}
 
 test("nobody but Dia can answer her agent's request, and it ends with the agent", async ({ app, bo, cy, dia, request }) => {
   const { club, ids } = await fillClub(app, dia, cy);

@@ -124,17 +124,23 @@ function endRequests(db: D1Database, space: Space, personId: string) {
     .bind(space.id, personId);
 }
 
+/** Whether person ?2 does not administer space ?1. */
+const isNoAdministrator = "NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')";
+
 /**
- * Ends the imports into the space of someone who does not administer it, so that they do not come back with their access.
- * Runs after a change of their access.
+ * Ends the imports into the space of someone who does not administer it, and what their agents ask to change there, so that
+ * neither comes back with their access. Runs after a change of their access.
  */
-function endImports(db: D1Database, space: Space, personId: string) {
-  return db
-    .prepare(
-      `DELETE FROM imports WHERE person_id = ?2 AND space_id = ?1
-         AND NOT EXISTS (SELECT 1 FROM access WHERE person_id = ?2 AND space_id = ?1 AND role = 'administrator')`,
-    )
-    .bind(space.id, personId);
+function endAdministration(db: D1Database, space: Space, personId: string) {
+  return [
+    db.prepare(`DELETE FROM imports WHERE person_id = ?2 AND space_id = ?1 AND ${isNoAdministrator}`).bind(space.id, personId),
+    db
+      .prepare(
+        `DELETE FROM agent_requests WHERE agent_id IN (SELECT id FROM agents WHERE person_id = ?2) AND ${isNoAdministrator}
+           AND (?1 IN (change ->> 'space', change ->> 'owner') OR change ->> 'item' IN (SELECT id FROM items WHERE owner_id = ?1))`,
+      )
+      .bind(space.id, personId),
+  ];
 }
 
 /** Provisional: who may appoint a new administrator once the last one is gone is still open. */
@@ -156,7 +162,7 @@ export async function grantAccess(db: D1Database, space: Space, { id, role }: Om
       .bind(space.id, role, id),
     endRequests(db, space, id),
     endLostPermissions(db, id),
-    endImports(db, space, id),
+    ...endAdministration(db, space, id),
   ]);
   return granted.meta.changes > 0;
 }
@@ -174,7 +180,7 @@ export async function revokeAccess(db: D1Database, space: Space, personId: strin
     db.prepare(`DELETE FROM ${revocable}`).bind(space.id, personId),
     endRequests(db, space, personId),
     endLostPermissions(db, personId),
-    endImports(db, space, personId),
+    ...endAdministration(db, space, personId),
     db
       .prepare(
         `DELETE FROM supply_permissions
