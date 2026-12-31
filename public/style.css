@@ -3,6 +3,7 @@
   --accent: light-dark(#1d5c4a, #8fd3bd);
   --on-accent: light-dark(#fff, #10231d);
   --line: light-dark(#c9d1cd, #45504b);
+  --field-line: light-dark(#74807a, #87948d);
   --problem: light-dark(#a3200d, #ffb4a6);
 }
 
@@ -22,10 +23,14 @@ a {
   color: var(--accent);
 }
 
-nav a {
+nav a,
+main > a:not(.button) {
   display: inline-block;
-  margin-inline-end: 1rem;
   padding-block: 0.75rem;
+}
+
+nav a {
+  margin-inline-end: 1rem;
 }
 
 h1 {
@@ -36,6 +41,8 @@ h1 {
 form,
 label {
   display: grid;
+  /* Long choices would otherwise widen their list and the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
 }
 
@@ -54,7 +61,7 @@ select {
   min-height: 3rem;
   box-sizing: border-box;
   padding-inline: 0.75rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: 0.5rem;
   font: inherit;
 }
@@ -109,6 +116,19 @@ input[type="radio"] {
   border-bottom: 1px solid var(--line);
 }
 
+/* Beside a box to check, a phone has too little room for a name and an unknown weight. */
+fieldset.items label {
+  flex-wrap: wrap;
+}
+
+fieldset.items .name {
+  flex-basis: 6rem;
+}
+
+fieldset.items .weight {
+  margin-inline-start: auto;
+}
+
 .thumbnail {
   flex-shrink: 0;
   box-sizing: border-box;
@@ -140,7 +160,7 @@ span.thumbnail {
 
 dl {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: fit-content(50%) 1fr;
   gap: 0.25rem 1rem;
 }
 

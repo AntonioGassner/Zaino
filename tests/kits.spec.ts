@@ -65,6 +65,20 @@ test("Ada renames a kit and changes what is in it", async ({ page }) => {
   await expect(page.getByRole("listitem")).toHaveText(["Example cooking kit"]);
 });
 
+test("on a phone, Ada can read the names of similar unweighed items when she chooses them for a kit", async ({ page, ada }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const names = ["Example headlamp with a red filter", "Example headlamp with a wide beam"];
+  for (const name of names) await addItemDirectly(ada, { name, distinction: "With a spare battery" });
+  await signIn(page, "Ada");
+  await page.goto("/kits/new");
+  for (const name of names) {
+    const choice = page.locator("label", { has: page.getByRole("checkbox", { name }) });
+    expect((await choice.locator(".name").boundingBox())!.width).toBeGreaterThan(120);
+    await expect(choice).toContainText("Unknown weight");
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test("a kit follows its items through edits and splits", async ({ ada }) => {
   const ropes = await addItemDirectly(ada, { name: "Example rope", count: "2", weight: "3600" });
   const kit = await addKitDirectly(ada, "Example kit", [ropes]);

@@ -113,6 +113,20 @@ test("supplies whose owners wrote the same text differently are one choice, and 
   await expect(page.getByLabel("What has to set it apart").getByRole("option", { selected: true })).toHaveText("Screw valve");
 });
 
+test("on a phone, long names of supplies widen neither their totals nor the choice of a kind", async ({ page, app, dia }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stash = await addSpace(app, "stash", "Example Stash", dia);
+  const name = "Example gas canister with a screw valve for winter trips";
+  await addItemDirectly(dia, { name, condition: "good", fill: "full", amount: "230", distinction: `${name}, 230 g of a winter mix` });
+  await depositDirectly(dia, stash, name);
+  await signIn(page, "Dia");
+  await page.goto(stash);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const amount = (await page.locator("dd", { hasText: "1 full, 230 g" }).boundingBox())!;
+  expect(amount.width).toBeGreaterThan(120);
+  expect(amount.x + amount.width).toBeLessThanOrEqual(390);
+});
+
 test("with only spoiled tea Cy is suggested none, and still sees it", async ({ page, app, cy, dia }) => {
   const stash = await addSpace(app, "stash", "Example Stash", dia);
   await giveAccess(dia, stash, cy);
